@@ -13,7 +13,7 @@
 // limitations under the License.
 package com.googlesrouce.gerrit.plugins.github.git;
 
-public enum GitCloneStatus {
+public enum GitJobStatus {
   SYNC, COMPLETE, FAILED, CANCELLED;
   
   public String toString() {

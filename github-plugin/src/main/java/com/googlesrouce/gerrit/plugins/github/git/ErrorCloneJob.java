@@ -13,7 +13,7 @@
 // limitations under the License.
 package com.googlesrouce.gerrit.plugins.github.git;
 
-public class ErrorCloneJob extends AbstractCloneJob implements CloneJob {
+public class ErrorCloneJob extends AbstractCloneJob implements GitJob {
 
   private int idx;
   private String organisation;
@@ -34,8 +34,8 @@ public class ErrorCloneJob extends AbstractCloneJob implements CloneJob {
   }
 
   @Override
-  public GitCloneStatus getStatus() {
-    return GitCloneStatus.FAILED;
+  public GitJobStatus getStatus() {
+    return GitJobStatus.FAILED;
   }
 
   @Override

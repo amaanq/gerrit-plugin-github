@@ -13,11 +13,11 @@
 // limitations under the License.
 package com.googlesrouce.gerrit.plugins.github.git;
 
-public interface CloneJob {
+public interface GitJob {
 
   String getStatusDescription();
 
-  GitCloneStatus getStatus();
+  GitJobStatus getStatus();
 
   int getIndex();
 
