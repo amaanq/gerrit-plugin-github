@@ -15,31 +15,27 @@ package com.googlesrouce.gerrit.plugins.github.git;
 
 import org.eclipse.jgit.lib.ProgressMonitor;
 
-
+import com.googlesource.gerrit.plugins.github.GitHubURL;
 
 public abstract class ImportStep {
-  protected static final String GITHUB_REPOSITORY_BASE_URI =
-      "https://github.com";
-  private static final String GITHUB_REPOSITORY_FORMAT =
-      GITHUB_REPOSITORY_BASE_URI + "/%1$s/%2$s.git";
-  private String organisation;
-  private String repository;
+  protected String gitHubUrl;
+  private final GitHubRepository gitHubRepository;
 
-  public ImportStep(String organisation, String repository) {
-    this.organisation = organisation;
-    this.repository = repository;
+  public ImportStep(@GitHubURL String gitHubUrl, String organisation, String repository) {
+    this.gitHubRepository = new GitHubRepository(gitHubUrl, organisation, repository);
+    this.gitHubUrl = gitHubUrl;
   }
 
   protected String getSourceUri() {
-    return String.format(GITHUB_REPOSITORY_FORMAT, organisation, repository);
+    return gitHubRepository.cloneUrl;
   }
   
   public String getOrganisation() {
-    return organisation;
+    return gitHubRepository.organisation;
   }
 
   public String getRepository() {
-    return repository;
+    return gitHubRepository.repository;
   }
 
   public abstract void doImport(ProgressMonitor progress) throws Exception;

@@ -29,5 +29,4 @@ public interface VelocityController {
   void doAction(IdentifiedUser user, GitHubLogin hubLogin,
       HttpServletRequest req, HttpServletResponse resp, ControllerErrors errors)
       throws ServletException, IOException;
-
 }
