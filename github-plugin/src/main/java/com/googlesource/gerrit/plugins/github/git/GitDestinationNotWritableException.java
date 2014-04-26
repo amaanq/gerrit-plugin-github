@@ -11,29 +11,20 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-package com.googlesrouce.gerrit.plugins.github.git;
+package com.googlesource.gerrit.plugins.github.git;
 
-import java.io.IOException;
+import java.io.File;
 
-public abstract class GitException extends IOException {
-  private static final long serialVersionUID = -1180349547385523064L;
+public class GitDestinationNotWritableException extends GitException {
+  private static final long serialVersionUID = -6486633812790391401L;
 
-  public GitException() {
-    super();
+  public GitDestinationNotWritableException(File destDirectory) {
+    super("Destination Git directory " + destDirectory + " is not writable");
   }
 
-  public GitException(String message) {
-    super(message);
+  @Override
+  public String getErrorDescription() {
+    return "Output destination directory is not writeable";
   }
-
-  public GitException(Throwable cause) {
-    super(cause);
-  }
-
-  public GitException(String message, Throwable cause) {
-    super(message, cause);
-  }
-
-  public abstract String getErrorDescription();
 
 }

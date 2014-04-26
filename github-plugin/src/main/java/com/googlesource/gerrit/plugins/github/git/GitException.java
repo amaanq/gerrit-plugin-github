@@ -11,20 +11,29 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
-package com.googlesrouce.gerrit.plugins.github.git;
+package com.googlesource.gerrit.plugins.github.git;
 
-import java.io.File;
+import java.io.IOException;
 
-public class GitDestinationAlreadyExistsException extends GitException {
-  private static final long serialVersionUID = -6202681486717426148L;
+public abstract class GitException extends IOException {
+  private static final long serialVersionUID = -1180349547385523064L;
 
-  public GitDestinationAlreadyExistsException(File destDirectory) {
-    super("Output Git destination " + destDirectory
-        + " already exists and cannot be overwritten");
+  public GitException() {
+    super();
   }
 
-  @Override
-  public String getErrorDescription() {
-    return "A repository with the same name already exists";
+  public GitException(String message) {
+    super(message);
   }
+
+  public GitException(Throwable cause) {
+    super(cause);
+  }
+
+  public GitException(String message, Throwable cause) {
+    super(message, cause);
+  }
+
+  public abstract String getErrorDescription();
+
 }
