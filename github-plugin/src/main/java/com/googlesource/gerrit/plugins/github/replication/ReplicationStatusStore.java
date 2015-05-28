@@ -16,11 +16,11 @@ package com.googlesource.gerrit.plugins.github.replication;
 
 import java.io.IOException;
 
+import com.google.gerrit.reviewdb.client.Project;
 import com.google.gson.JsonObject;
 
 public interface ReplicationStatusStore {
 
-  public void set(String key, JsonObject event) throws IOException;
-
-  public void remove(String key) throws IOException;
+  public void set(Project.NameKey projectKey, String refKey,
+      JsonObject statusEvent) throws IOException;
 }
