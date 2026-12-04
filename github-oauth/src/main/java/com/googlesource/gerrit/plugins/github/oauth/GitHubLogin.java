@@ -38,7 +38,6 @@ import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
 import org.kohsuke.github.HttpException;
 import org.kohsuke.github.connector.GitHubConnector;
-import org.kohsuke.github.internal.GitHubConnectorHttpConnectorAdapter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -106,7 +105,7 @@ public class GitHubLogin implements Serializable {
     this.config = config;
     this.canonicalWebUrls = canonicalWebUrls;
     this.virtualDomainConfig = virutalDomainConfig;
-    this.gitHubConnector = GitHubConnectorHttpConnectorAdapter.adapt(httpConnector);
+    this.gitHubConnector = httpConnector;
   }
 
   public boolean isLoggedIn() {
