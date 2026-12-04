@@ -1,0 +1,32 @@
+# Module fragment for wiring this plugin's Bazel module into the
+# Gerrit in-tree build when using Bzlmod.
+#
+# This file is included from Gerrit's plugins/external_plugin_deps.MODULE.bazel.
+# It wires the plugin module into the root dependency graph and exposes
+# the repositories it needs to the Gerrit root module.
+#
+# NOTE: This file must be self-contained: bindings do not cross include()
+# boundaries, so it re-declares the extension handles.
+
+bazel_dep(name = "gerrit-github")
+local_path_override(
+    module_name = "gerrit-github",
+    path = "plugins/github",
+)
+
+github_maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
+use_repo(github_maven, "github_plugin_deps")
+
+# The npm packages of the plugin UI have to be linked into the plugin's
+# package in the Gerrit source tree, hence the repository is declared here
+# rather than in the plugin's module.
+github_npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+github_npm.npm_translate_lock(
+    name = "github_plugin_npm",
+    data = [
+        "//plugins/github/github-plugin/web:package.json",
+        "//plugins/github/github-plugin/web:pnpm-workspace.yaml",
+    ],
+    pnpm_lock = "//plugins/github/github-plugin/web:pnpm-lock.yaml",
+)
+use_repo(github_npm, "github_plugin_npm")

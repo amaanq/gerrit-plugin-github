@@ -1,11 +1,42 @@
 {
-  "extends": "../../../tsconfig-plugins-base.json",
   "compilerOptions": {
+    /* Basic Options */
+    "target": "es2021",
+    "module": "es2020",
+    "inlineSourceMap": true,
+    "rootDir": ".",
+    "removeComments": false,
+
+    /* Strict Type-Checking Options */
+    "strict": true,
+    "noImplicitAny": true,
+    "strictNullChecks": true,
+    "strictFunctionTypes": true,
+    "strictBindCallApply": true,
+    "strictPropertyInitialization": true,
+    "noImplicitThis": true,
+
+    /* Additional Checks */
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+
+    "skipLibCheck": true,
+    "types": [],
+
+    /* Module Resolution Options */
+    "moduleResolution": "bundler",
+    "esModuleInterop": true,
+
+    /* Advanced Options */
+    "forceConsistentCasingInFileNames": true,
+    "incremental": true,
     "experimentalDecorators": true,
-    /* outDir for IDE (overridden by Bazel rule arg) */
-    "outDir": "../../../../.ts-out/plugins/github-plugin/ui",
+    "allowUmdGlobalAccess": true
   },
   "include": [
-    "**/*",
-  ],
+    "**/*.ts"
+  ]
 }

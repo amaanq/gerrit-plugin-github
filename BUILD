@@ -1,4 +1,6 @@
-load("//tools/bzl:genrule2.bzl", "genrule2")
+# Path prefix of this plugin's packages: "plugins/github/" when built in the
+# Gerrit source tree, empty when built standalone.
+PLUGIN_PREFIX = package_name() + "/" if package_name() else ""
 
 genrule(
     name = "github",
@@ -12,14 +14,14 @@ genrule(
 
 genrule(
     name = "github-oauth",
-    srcs = ["//plugins/github/github-oauth:github-oauth_deploy.jar"],
+    srcs = ["//%sgithub-oauth:github-oauth_deploy.jar" % PLUGIN_PREFIX],
     outs = ["github-oauth.jar"],
     cmd = "cp $< $@",
 )
 
 genrule(
     name = "github-plugin",
-    srcs = ["//plugins/github/github-plugin"],
+    srcs = ["//%sgithub-plugin" % PLUGIN_PREFIX],
     outs = ["github-plugin.jar"],
     cmd = "cp $< $@",
 )

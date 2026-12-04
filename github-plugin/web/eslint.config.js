@@ -9,7 +9,7 @@ const {defineConfig} = require('eslint/config');
 // eslint-disable-next-line no-undef
 __plugindir = 'github/github-plugin/web';
 
-const gerritEslint = require('../../eslint.config.js');
+const gerritEslint = require('../../../eslint-plugin.config.js');
 
 module.exports = defineConfig([
   {

@@ -1,0 +1,133 @@
+module(name = "gerrit-github")
+
+# Dependencies needed both standalone and when the plugin is wired into the
+# Gerrit source tree through external_plugin_deps.MODULE.bazel. Keep their
+# versions at or below the ones requested by Gerrit, so that the in-tree build
+# does not raise Gerrit's direct dependencies.
+bazel_dep(name = "rules_jvm_external", version = "7.2")
+
+# Dependencies only needed for the standalone build. When built in the Gerrit
+# source tree, Gerrit provides its own versions of these.
+bazel_dep(name = "aspect_rules_js", version = "3.5.1", dev_dependency = True)
+bazel_dep(name = "aspect_rules_ts", version = "3.10.1", dev_dependency = True)
+bazel_dep(name = "bazel_lib", version = "3.7.2", dev_dependency = True)
+bazel_dep(name = "rules_java", version = "9.9.0", dev_dependency = True)
+bazel_dep(name = "com_googlesource_gerrit_bazlets", dev_dependency = True)
+git_override(
+    module_name = "com_googlesource_gerrit_bazlets",
+    commit = "a149563c735184151b2122c59019b2941af1cb60",
+    remote = "https://gerrit.googlesource.com/bazlets",
+)
+
+# Gerrit API version to build and test the plugin against in standalone mode.
+GERRIT_API_VERSION = "3.15.0"
+
+gerrit_api_version = use_repo_rule(
+    "@com_googlesource_gerrit_bazlets//:gerrit_api_version.bzl",
+    "gerrit_api_version",
+)
+
+gerrit_api_version(
+    name = "gerrit_api_version",
+    dev_dependency = True,
+    version = GERRIT_API_VERSION,
+)
+
+maven_dev = use_extension(
+    "@rules_jvm_external//:extensions.bzl",
+    "maven",
+    dev_dependency = True,
+)
+maven_dev.install(
+    name = "external_plugin_deps",
+    artifacts = [
+        "com.google.gerrit:gerrit-acceptance-framework:" + GERRIT_API_VERSION,
+        "com.google.gerrit:gerrit-plugin-api:" + GERRIT_API_VERSION,
+    ],
+    # Do NOT set lock_file here: this repository only contains the Gerrit
+    # APIs, which are provided by Gerrit at runtime, and its name is shared
+    # with other plugins.
+    repositories = [
+        "https://repo1.maven.org/maven2",
+    ],
+)
+use_repo(maven_dev, "external_plugin_deps")
+
+# Third-party dependencies bundled into the plugin.
+maven = use_extension("@rules_jvm_external//:extensions.bzl", "maven")
+maven.install(
+    name = "github_plugin_deps",
+    artifacts = [
+        "com.fasterxml.jackson.core:jackson-annotations:2.15.2",
+        "com.fasterxml.jackson.core:jackson-core:2.15.2",
+        "com.fasterxml.jackson.core:jackson-databind:2.15.2",
+        "com.infradna.tool:bridge-method-annotation:1.29",
+        "org.apache.velocity:velocity-engine-core:2.3",
+        "org.kohsuke:github-api:1.316",
+    ],
+    duplicate_version_warning = "error",
+    excluded_artifacts = [
+        # Provided by Gerrit at runtime.
+        "commons-io:commons-io",
+        "org.apache.commons:commons-lang3",
+        "org.slf4j:slf4j-api",
+        # Only used to index bridge-method-annotation's own annotations.
+        "org.jenkins-ci:annotation-indexer",
+    ],
+    fail_if_repin_required = True,
+    fail_on_missing_checksum = True,
+    fetch_sources = True,
+    lock_file = "//:github_plugin_deps.lock.json",
+    repositories = [
+        "https://repo1.maven.org/maven2",
+        # bridge-method-annotation
+        "https://repo.jenkins-ci.org/public",
+    ],
+    version_conflict_policy = "pinned",
+)
+use_repo(maven, "github_plugin_deps")
+
+# npm dependencies of the plugin UI. When built in the Gerrit source tree, the
+# same repository is declared by external_plugin_deps.MODULE.bazel instead, as
+# its packages must be linked relative to the Gerrit root module.
+npm = use_extension(
+    "@aspect_rules_js//npm:extensions.bzl",
+    "npm",
+    dev_dependency = True,
+)
+npm.npm_translate_lock(
+    name = "github_plugin_npm",
+    data = [
+        "//github-plugin/web:package.json",
+        "//github-plugin/web:pnpm-workspace.yaml",
+    ],
+    pnpm_lock = "//github-plugin/web:pnpm-lock.yaml",
+)
+use_repo(npm, "github_plugin_npm")
+
+rules_ts_ext = use_extension(
+    "@aspect_rules_ts//ts:extensions.bzl",
+    "typescript",
+    dev_dependency = True,
+)
+rules_ts_ext.deps(
+    version_from = "@github_plugin_npm//github-plugin/web:typescript/resolved.json",
+)
+use_repo(rules_ts_ext, "npm_typescript")
+
+# The replication plugin API is provided at runtime by the replication plugin.
+# When built in the Gerrit source tree, //plugins/replication is used instead.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+REPLICATION_COMMIT = "78b8b36a90a36c0db91df06aea0c78114a03a1ef"
+
+http_archive(
+    name = "replication",
+    build_file = "//tools:replication.BUILD",
+    dev_dependency = True,
+    sha256 = "39744ddd9d495e816fa4bb580ad345f3206693025721ba29997938b7964adfaa",
+    strip_prefix = "plugins_replication-" + REPLICATION_COMMIT,
+    urls = [
+        "https://github.com/GerritCodeReview/plugins_replication/archive/%s.tar.gz" % REPLICATION_COMMIT,
+    ],
+)

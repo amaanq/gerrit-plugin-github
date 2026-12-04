@@ -1,5 +1,19 @@
-load("//tools/bzl:junit.bzl", "junit_tests")
-load("//tools/bzl:plugin.bzl", "PLUGIN_DEPS", "PLUGIN_DEPS_NEVERLINK", "PLUGIN_TEST_DEPS", "gerrit_plugin")
+load(
+    "@com_googlesource_gerrit_bazlets//:gerrit_plugin.bzl",
+    "gerrit_plugin",
+    "gerrit_plugin_tests",
+)
+load("@rules_java//java:defs.bzl", "java_library")
+
+# Path prefix of this plugin's packages: "plugins/github/" when built in the
+# Gerrit source tree, empty when built standalone.
+PLUGIN_PREFIX = package_name().removesuffix("github-plugin")
+
+# The replication plugin API comes from the replication plugin in the Gerrit
+# source tree, or from the replication plugin sources when built standalone.
+REPLICATION_API = (
+    "//plugins/replication:replication-api__plugin" if module_name() == "gerrit" else "@replication//:replication-api"
+)
 
 gerrit_plugin(
     name = "github-plugin",
@@ -14,33 +28,30 @@ gerrit_plugin(
         "Implementation-Vendor: GerritForge",
         "Implementation-URL: http://www.gerritforge.com",
     ],
-    resource_jars = ["//plugins/github/github-plugin/web:github-plugin"],
+    resource_jars = ["//%sgithub-plugin/web:github-plugin" % PLUGIN_PREFIX],
     resources = glob(["src/main/resources/**/*"]),
     deps = [
         ":replication-api",
-        "//plugins/github/github-oauth:github-oauth-lib",
-        "@commons-codec//jar",
-        "@commons-io//jar",
-        "@github-api//jar",
-        "@velocity//jar",
+        "//%sgithub-oauth:github-oauth-lib" % PLUGIN_PREFIX,
+        "@github_plugin_deps//:org_apache_velocity_velocity_engine_core",
+        "@github_plugin_deps//:org_kohsuke_github_api",
     ],
 )
 
-junit_tests(
+gerrit_plugin_tests(
     name = "github-plugin_tests",
     srcs = glob(["src/test/java/**/*.java"]),
     tags = ["github"],
-    deps = PLUGIN_DEPS + PLUGIN_TEST_DEPS + [
+    deps = [
         ":github-plugin__plugin",
-        "//plugins/github/github-oauth:github-oauth-lib",
-        "//plugins/replication:replication-api",
-        "@commons-io//jar",
-        "@github-api//jar",
+        "//%sgithub-oauth:github-oauth-lib" % PLUGIN_PREFIX,
+        "@github_plugin_deps//:org_kohsuke_github_api",
+        REPLICATION_API,
     ],
 )
 
 java_library(
     name = "replication-api",
     neverlink = True,
-    exports = ["//plugins/replication:replication-api"],
+    exports = [REPLICATION_API],
 )

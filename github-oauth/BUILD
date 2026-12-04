@@ -1,5 +1,9 @@
-load("//tools/bzl:junit.bzl", "junit_tests")
-load("//tools/bzl:plugin.bzl", "PLUGIN_DEPS", "PLUGIN_DEPS_NEVERLINK")
+load(
+    "@com_googlesource_gerrit_bazlets//:gerrit_plugin.bzl",
+    "gerrit_plugin_library",
+    "gerrit_plugin_tests",
+)
+load("@rules_java//java:defs.bzl", "java_binary")
 
 java_binary(
     name = "github-oauth",
@@ -8,26 +12,22 @@ java_binary(
     runtime_deps = [":github-oauth-lib"],
 )
 
-java_library(
+gerrit_plugin_library(
     name = "github-oauth-lib",
     srcs = glob(["src/main/java/**/*.java"]),
     visibility = ["//visibility:public"],
-    deps = PLUGIN_DEPS_NEVERLINK + [
-        "//lib:servlet-api",
-        "@bridge-method-annotation//jar",
-        "@commons-io//jar",
-        "@github-api//jar",
-        "@jackson-annotations//jar",
-        "@jackson-core//jar",
-        "@jackson-databind//jar",
+    deps = [
+        "@github_plugin_deps//:com_fasterxml_jackson_core_jackson_annotations",
+        "@github_plugin_deps//:com_fasterxml_jackson_core_jackson_core",
+        "@github_plugin_deps//:com_fasterxml_jackson_core_jackson_databind",
+        "@github_plugin_deps//:com_infradna_tool_bridge_method_annotation",
+        "@github_plugin_deps//:org_kohsuke_github_api",
     ],
 )
 
-junit_tests(
+gerrit_plugin_tests(
     name = "github-oauth_tests",
     srcs = glob(["src/test/java/**/*.java"]),
     tags = ["github"],
-    deps = PLUGIN_DEPS + [
-        ":github-oauth-lib",
-    ],
+    deps = [":github-oauth-lib"],
 )
