@@ -26,7 +26,7 @@ gerrit_plugin(
         "Gerrit-InitStep: com.googlesource.gerrit.plugins.github.InitGitHub",
         "Implementation-Title: GitHub plugin",
         "Implementation-Vendor: sin-ack",
-        "Implementation-URL: https://github.com/sin-ack/gerrit-github-plugin",
+        "Implementation-URL: https://github.com/sin-ack/gerrit-plugin-github",
     ],
     resource_jars = ["//%sgithub-plugin/web:github-plugin" % PLUGIN_PREFIX],
     resources = glob(["src/main/resources/**/*"]),
