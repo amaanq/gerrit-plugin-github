@@ -47,14 +47,6 @@ $(function() {
 			return true;
 		} else {
 			
-			$("tr").each(function() {
-				var importCheckbox = $(this).find("td input:checkbox");
-				if(importCheckbox.prop("checked")) {
-					var importTypeSelect = $(this).find("#importtype");
-					$(importTypeSelect).attr("style","display: none;");
-				}
-			});
-			
 			$.ajax({
 				type : "POST",
 				url : "pull-request-import.gh",
@@ -116,13 +108,6 @@ $("table thead input#checkall").change(function() {
 	});
 });
 
-$("table thead select#importtype").change(function() {
-	var importType = $("table thead select#importtype option:selected").val();
-	$("table tbody select#importtype option").filter(function() {
-	    return $(this).text() == importType; 
-	}).prop('selected', true);
-});
-
 var loadPullRequests = function (repository) {
 	$('#pull-requests').attr("style","display: none;");
 	$('.dataTables_header').attr("style","display: none;");
@@ -172,7 +157,6 @@ var loadPullRequests = function (repository) {
 		                        '<p class="body">' + req.body + '</p>' +
 		                        '<p class="author">by ' + req.author + '</p>',
 		                        '<p class="timestamp">' + req.date + '</p>',
-		                        '<select name="' + paramPrefix + '.type" id="importtype"><option>Commits</option> </select>' +
 		                        '<span id="status_' +  idx + '" class="status" ></span>' +
 		                        '<label id="status_description_' + idx + '" class="synch-status">'
 			                  ] );

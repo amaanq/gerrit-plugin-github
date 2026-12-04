@@ -32,15 +32,10 @@ public class PullRequestImporter extends BatchImporter {
     this.prImportJobProvider = prImportJobProvider;
   }
 
-  public void importPullRequest(
-      int idx,
-      String organisation,
-      String repoName,
-      int pullRequestId,
-      PullRequestImportType importType) {
+  public void importPullRequest(int idx, String organisation, String repoName, int pullRequestId) {
     try {
       PullRequestImportJob pullRequestImportJob =
-          prImportJobProvider.create(idx, organisation, repoName, pullRequestId, importType);
+          prImportJobProvider.create(idx, organisation, repoName, pullRequestId);
       log.debug("New Pull request import job created: " + pullRequestImportJob);
       schedule(idx, pullRequestImportJob);
     } catch (Throwable e) {

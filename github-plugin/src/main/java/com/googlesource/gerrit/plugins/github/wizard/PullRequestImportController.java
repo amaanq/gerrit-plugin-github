@@ -17,7 +17,6 @@ import com.google.gerrit.server.IdentifiedUser;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.Singleton;
-import com.googlesource.gerrit.plugins.github.git.PullRequestImportType;
 import com.googlesource.gerrit.plugins.github.git.PullRequestImporter;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
 import java.io.IOException;
@@ -55,13 +54,10 @@ public class PullRequestImportController implements VelocityController {
 
         String paramPrefix = name.substring(0, name.length() - ".selected".length());
         int idx = Integer.parseInt(req.getParameter(paramPrefix + ".idx"));
-        PullRequestImportType importType =
-            PullRequestImportType.valueOf(req.getParameter(paramPrefix + ".type"));
-
         int pullRequestId = Integer.parseInt(req.getParameter(paramPrefix + ".id"));
         String repoName = req.getParameter(paramPrefix + ".repo");
 
-        prImporter.importPullRequest(idx, organisation, repoName, pullRequestId, importType);
+        prImporter.importPullRequest(idx, organisation, repoName, pullRequestId);
       }
     }
   }

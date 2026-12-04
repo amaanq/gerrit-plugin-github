@@ -17,7 +17,6 @@ package com.googlesource.gerrit.plugins.github.notification;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.Singleton;
-import com.googlesource.gerrit.plugins.github.git.PullRequestImportType;
 import com.googlesource.gerrit.plugins.github.git.PullRequestImporter;
 import java.io.IOException;
 import org.kohsuke.github.GHEventPayload.PullRequest;
@@ -51,8 +50,7 @@ class PullRequestHandler implements WebhookEventHandler<PullRequest> {
       String organization = repository.getOwnerName();
       String name = repository.getName();
       logger.info("Importing {}/{}#{}", organization, name, prNumber);
-      prImporter.importPullRequest(
-          0, organization, name, prNumber.intValue(), PullRequestImportType.Commits);
+      prImporter.importPullRequest(0, organization, name, prNumber.intValue());
       logger.info("Imported {}/{}#{}", organization, name, prNumber);
       return true;
     }

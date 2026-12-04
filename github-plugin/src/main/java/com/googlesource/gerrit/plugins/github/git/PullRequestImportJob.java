@@ -66,8 +66,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
         @Assisted("index") int jobIndex,
         @Assisted("organisation") String organisation,
         @Assisted("name") String repository,
-        @Assisted int pullRequestId,
-        @Assisted PullRequestImportType importType);
+        @Assisted int pullRequestId);
   }
 
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestImportJob.class);
