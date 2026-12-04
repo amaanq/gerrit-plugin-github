@@ -1,0 +1,100 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (Gerrit ${{ matrix.gerrit-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        gerrit-version:
+          - "3.14.6"
+          - "3.15.0"
+    steps:
+      # Full history, so that the version stamped into the jars is derived
+      # from the release tag.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: release-${{ matrix.gerrit-version }}
+          repository-cache: true
+
+      - name: Select Gerrit API version
+        run: |
+          sed -i 's/^GERRIT_API_VERSION = .*/GERRIT_API_VERSION = "${{ matrix.gerrit-version }}"/' MODULE.bazel
+          grep '^GERRIT_API_VERSION = ' MODULE.bazel
+          # Selecting the Gerrit version (and updating the lock file for it)
+          # must not mark the version stamped into the jars as "-dirty".
+          git update-index --assume-unchanged MODULE.bazel MODULE.bazel.lock
+
+      # The committed MODULE.bazel.lock matches the default Gerrit API version
+      # only, hence the lock file is updated for the other versions.
+      - name: Test
+        run: bazelisk test --lockfile_mode=update //...
+
+      - name: Build
+        run: bazelisk build --lockfile_mode=update //:github
+
+      # The jars of different Gerrit versions are published side by side,
+      # hence they are suffixed with the Gerrit minor version.
+      - name: Collect release assets
+        env:
+          GERRIT_VERSION: ${{ matrix.gerrit-version }}
+        run: |
+          gerrit_minor="${GERRIT_VERSION%.*}"
+          mkdir dist
+          cp bazel-bin/github-oauth.jar "dist/github-oauth-gerrit-${gerrit_minor}.jar"
+          cp bazel-bin/github-plugin.jar "dist/github-plugin-gerrit-${gerrit_minor}.jar"
+          ls -l dist
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.gerrit-version }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Create draft release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Compute checksums
+        working-directory: dist
+        run: sha256sum -- *.jar | tee SHA256SUMS
+
+      # Re-running the workflow for the same tag replaces the assets of the
+      # existing release rather than failing.
+      - name: Create or update draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --draft \
+              --verify-tag \
+              --title "$TAG" \
+              --generate-notes
+          fi
