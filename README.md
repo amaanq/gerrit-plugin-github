@@ -77,9 +77,11 @@ Hooks into the GitHub pull-request mechanism to automatically create
 a Change in Gerrit submitted for review.
 
 Each pull request is squashed into a single change on its target branch,
-based on the commit the pull request branches off from.  The Change-Id of
-the change is derived from the pull request, so that pushing to the pull
-request again adds a new patch set to the same change.
+based on the commit the pull request branches off from.  Like a squash merge
+on GitHub, the commit message lists the messages of the commits of the pull
+request below its title and description, and credits their authors.  The
+Change-Id of the change is derived from the pull request, so that pushing to
+the pull request again adds a new patch set to the same change.
 
 Pull requests stacked on top of each other, for example with `gh stack`, are
 imported as a relation chain on the branch the bottom pull request targets.

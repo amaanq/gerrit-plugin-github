@@ -43,6 +43,7 @@ import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -63,6 +64,7 @@ import org.eclipse.jgit.lib.ProgressMonitor;
 import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevSort;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.transport.RefSpec;
@@ -186,10 +188,13 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   /**
    * Where the squashed commit of a pull request goes.
    *
+   * @param pullRequestBase the commit that the pull request branches off from, which is the parent
+   *     of the squashed commit unless the pull request is stacked on another one.
    * @param groups the patch set groups of the squashed commit, or empty if the squashed commit
    *     starts a group of its own.
    */
-  private record SquashBase(String branch, RevCommit parent, List<String> groups) {}
+  private record SquashBase(
+      String branch, RevCommit parent, RevCommit pullRequestBase, List<String> groups) {}
 
   private ImportedPullRequest importPullRequest(GHPullRequest pr, Repository gitRepo)
       throws Exception {
@@ -233,7 +238,12 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       squash.setCommitter(new PersonIdent(author, Instant.now()));
       squash.setMessage(
           PullRequestCommitMessage.format(
-              pr.getTitle(), pr.getBody(), pr.getHtmlUrl().toString(), getChangeKey(pr)));
+              pr.getTitle(),
+              pr.getBody(),
+              author,
+              listCommits(gitRepo, prHead, base.pullRequestBase()),
+              pr.getHtmlUrl().toString(),
+              getChangeKey(pr)));
       ObjectId squashObjectId = inserter.insert(squash);
       inserter.flush();
       List<String> groups =
@@ -271,7 +281,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       throw new InvalidChangeOperationException(
           "PullRequest is already merged into " + destinationBranch);
     }
-    return new SquashBase(destinationBranch, walk.parseCommit(mergeBase), List.of());
+    RevCommit pullRequestBase = walk.parseCommit(mergeBase);
+    return new SquashBase(destinationBranch, pullRequestBase, pullRequestBase, List.of());
   }
 
   /**
@@ -332,7 +343,10 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       RevCommit commit = walk.parseCommit(patchSet.commitId());
       if (commit.getTree().equals(mergeBase.getTree())) {
         return new SquashBase(
-            parentNotes.getChange().getDest().branch(), commit, patchSet.groups());
+            parentNotes.getChange().getDest().branch(),
+            commit,
+            walk.parseCommit(mergeBase),
+            patchSet.groups());
       }
     }
     throw new InvalidChangeOperationException(
@@ -340,6 +354,24 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
             + stackedOn.getNumber()
             + " that was never imported: rebase it on PullRequest #"
             + stackedOn.getNumber());
+  }
+
+  /** Lists the commits of a pull request, oldest first, leaving out merge commits. */
+  private static List<PullRequestCommitMessage.Commit> listCommits(
+      Repository gitRepo, RevCommit prHead, RevCommit pullRequestBase) throws IOException {
+    try (RevWalk walk = new RevWalk(gitRepo)) {
+      walk.setRevFilter(RevFilter.NO_MERGES);
+      walk.sort(RevSort.TOPO);
+      walk.sort(RevSort.REVERSE, true);
+      walk.markStart(walk.parseCommit(prHead));
+      walk.markUninteresting(walk.parseCommit(pullRequestBase));
+      List<PullRequestCommitMessage.Commit> commits = new ArrayList<>();
+      for (RevCommit commit : walk) {
+        commits.add(
+            new PullRequestCommitMessage.Commit(commit.getAuthorIdent(), commit.getFullMessage()));
+      }
+      return commits;
+    }
   }
 
   private static RevCommit findMergeBase(Repository gitRepo, RevCommit a, RevCommit b)
