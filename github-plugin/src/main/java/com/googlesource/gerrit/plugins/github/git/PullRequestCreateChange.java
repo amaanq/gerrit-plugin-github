@@ -43,6 +43,7 @@ import com.google.inject.Inject;
 import com.google.inject.Provider;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import org.eclipse.jgit.lib.ObjectId;
@@ -180,6 +181,14 @@ public class PullRequestCreateChange {
       // patch-set
       ChangeData destChangeData = destChanges.get(0);
       Change destChange = destChangeData.change();
+      if (hasSameContent(repo, destChangeData.currentPatchSet().commitId(), pullRequestCommit)) {
+        LOG.debug(
+            "Pull request commit ID "
+                + pullRequestSha1
+                + " has the same content as the current patch-set of Change-Id="
+                + destChange.getId());
+        return destChange.getId();
+      }
       insertPatchSet(
           bu, repo, destChange, pullRequestCommit, destChangeData.notes(), pullRequestMesage);
       return destChange.getId();
@@ -188,6 +197,16 @@ public class PullRequestCreateChange {
     // Change key not found on destination branch. We can create a new
     // change.
     return createNewChange(bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic);
+  }
+
+  private static boolean hasSameContent(Repository repo, ObjectId commitId, RevCommit other)
+      throws IOException {
+    try (RevWalk revWalk = new RevWalk(repo)) {
+      RevCommit commit = revWalk.parseCommit(commitId);
+      return commit.getTree().equals(other.getTree())
+          && Arrays.equals(commit.getParents(), other.getParents())
+          && commit.getFullMessage().equals(other.getFullMessage());
+    }
   }
 
   private List<ChangeData> queryChangesForSha1(String pullRequestSha1) {
