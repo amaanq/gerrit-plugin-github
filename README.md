@@ -89,7 +89,9 @@ imported as a relation chain on the branch the bottom pull request targets.
 The plugin keeps pull requests in sync with their changes as the GitHub
 account of the `webhookUser`, which is best a dedicated bot account.  When a
 pull request is first imported, a comment on the pull request links to its
-change.
+change.  When the change is merged, the pull request is closed with a comment
+linking to the merged commit, as GitHub cannot tell that the squashed commit
+merged the pull request.
 
 How to build this plugin
 ------------------------

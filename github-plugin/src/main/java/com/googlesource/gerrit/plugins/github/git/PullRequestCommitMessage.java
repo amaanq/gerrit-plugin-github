@@ -38,6 +38,9 @@ import org.eclipse.jgit.lib.PersonIdent;
  * Change-Id trailers of the commits are dropped in favour of the Change-Id of the pull request.
  */
 final class PullRequestCommitMessage {
+  /** The footer linking the squashed commit to its pull request. */
+  static final String PULL_REQUEST_FOOTER = "GitHub-Pull-Request";
+
   /** A commit of a pull request. */
   record Commit(PersonIdent author, String message) {}
 
@@ -98,7 +101,8 @@ final class PullRequestCommitMessage {
       message.append(trailer).append("\n");
     }
     return message
-        .append("GitHub-Pull-Request: ")
+        .append(PULL_REQUEST_FOOTER)
+        .append(": ")
         .append(url)
         .append("\n")
         .append("Change-Id: ")
