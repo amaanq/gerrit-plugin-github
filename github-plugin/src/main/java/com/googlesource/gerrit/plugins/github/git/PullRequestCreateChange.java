@@ -22,8 +22,6 @@ import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.extensions.restapi.RestApiException;
-import com.google.gerrit.index.query.QueryParseException;
-import com.google.gerrit.index.query.QueryResult;
 import com.google.gerrit.server.ChangeUtil;
 import com.google.gerrit.server.IdentifiedUser;
 import com.google.gerrit.server.IdentifiedUser.GenericFactory;
@@ -34,8 +32,6 @@ import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.gerrit.server.project.InvalidChangeOperationException;
 import com.google.gerrit.server.project.NoSuchChangeException;
 import com.google.gerrit.server.query.change.ChangeData;
-import com.google.gerrit.server.query.change.ChangeQueryBuilder;
-import com.google.gerrit.server.query.change.ChangeQueryProcessor;
 import com.google.gerrit.server.query.change.InternalChangeQuery;
 import com.google.gerrit.server.update.BatchUpdate;
 import com.google.gerrit.server.update.UpdateException;
@@ -44,7 +40,6 @@ import com.google.inject.Provider;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.Ref;
@@ -52,7 +47,6 @@ import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.FooterKey;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
-import org.eclipse.jgit.util.ChangeIdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -65,8 +59,6 @@ public class PullRequestCreateChange {
   private final GenericFactory userFactory;
   private final Provider<InternalChangeQuery> queryProvider;
   private final BatchUpdate.Factory updateFactory;
-  private final Provider<ChangeQueryProcessor> qp;
-  private final ChangeQueryBuilder changeQuery;
   private final Sequences sequences;
 
   @Inject
@@ -76,16 +68,12 @@ public class PullRequestCreateChange {
       IdentifiedUser.GenericFactory userFactory,
       Provider<InternalChangeQuery> queryProvider,
       BatchUpdate.Factory batchUpdateFactory,
-      Provider<ChangeQueryProcessor> qp,
-      ChangeQueryBuilder changeQuery,
       Sequences sequences) {
     this.changeInserterFactory = changeInserterFactory;
     this.patchSetInserterFactory = patchSetInserterFactory;
     this.userFactory = userFactory;
     this.queryProvider = queryProvider;
     this.updateFactory = batchUpdateFactory;
-    this.qp = qp;
-    this.changeQuery = changeQuery;
     this.sequences = sequences;
   }
 
@@ -129,32 +117,12 @@ public class PullRequestCreateChange {
     }
 
     String pullRequestSha1 = pullRequestCommit.getId().getName();
-    List<ChangeData> existingChanges = queryChangesForSha1(pullRequestSha1);
-    if (!existingChanges.isEmpty()) {
-      LOG.debug(
-          "Pull request commit ID "
-              + pullRequestSha1
-              + " has been already uploaded as Change-Id="
-              + existingChanges.get(0).getId());
-      return null;
-    }
-
-    Change.Key changeKey;
     final List<String> idList = pullRequestCommit.getFooterLines(CHANGE_ID);
-    if (!idList.isEmpty()) {
-      final String idStr = idList.get(idList.size() - 1).trim();
-      changeKey = Change.key(idStr);
-    } else {
-      final ObjectId computedChangeId =
-          ChangeIdUtil.computeChangeId(
-              pullRequestCommit.getTree(),
-              pullRequestCommit,
-              pullRequestCommit.getAuthorIdent(),
-              pullRequestCommit.getCommitterIdent(),
-              pullRequestMesage);
-
-      changeKey = Change.key("I" + computedChangeId.name());
+    if (idList.isEmpty()) {
+      throw new InvalidChangeOperationException(
+          "Pull request commit ID " + pullRequestSha1 + " has no Change-Id");
     }
+    Change.Key changeKey = Change.key(idList.get(idList.size() - 1).trim());
 
     String branchName = destRef.getName();
     List<ChangeData> destChanges =
@@ -206,18 +174,6 @@ public class PullRequestCreateChange {
       return commit.getTree().equals(other.getTree())
           && Arrays.equals(commit.getParents(), other.getParents())
           && commit.getFullMessage().equals(other.getFullMessage());
-    }
-  }
-
-  private List<ChangeData> queryChangesForSha1(String pullRequestSha1) {
-    QueryResult<ChangeData> results;
-    try {
-      results = qp.get().query(changeQuery.commit(pullRequestSha1));
-      return results.entities();
-    } catch (QueryParseException e) {
-      LOG.error(
-          "Invalid SHA1 " + pullRequestSha1 + ": cannot query changes for this pull request", e);
-      return Collections.emptyList();
     }
   }
 

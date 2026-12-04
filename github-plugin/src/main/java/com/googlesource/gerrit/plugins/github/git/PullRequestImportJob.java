@@ -15,8 +15,9 @@ package com.googlesource.gerrit.plugins.github.git;
 
 import static com.google.gerrit.entities.RefNames.REFS_HEADS;
 
-import com.google.common.collect.Lists;
+import com.google.common.base.Strings;
 import com.google.gerrit.entities.Account;
+import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.Change.Id;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.entities.Project.NameKey;
@@ -28,6 +29,7 @@ import com.google.gerrit.server.account.externalids.ExternalId;
 import com.google.gerrit.server.account.externalids.ExternalIds;
 import com.google.gerrit.server.config.AuthConfig;
 import com.google.gerrit.server.git.GitRepositoryManager;
+import com.google.gerrit.server.project.InvalidChangeOperationException;
 import com.google.gerrit.server.project.ProjectCache;
 import com.google.gerrit.server.project.ProjectState;
 import com.google.inject.Inject;
@@ -36,7 +38,8 @@ import com.googlesource.gerrit.plugins.github.git.GitJobStatus.Code;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
 import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import java.io.IOException;
-import java.util.List;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
@@ -44,17 +47,20 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.InvalidRemoteException;
 import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.errors.ConfigInvalidException;
+import org.eclipse.jgit.lib.CommitBuilder;
+import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.ObjectInserter;
+import org.eclipse.jgit.lib.PersonIdent;
 import org.eclipse.jgit.lib.ProgressMonitor;
+import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.revwalk.RevCommit;
-import org.eclipse.jgit.revwalk.RevSort;
 import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.transport.RefSpec;
 import org.kohsuke.github.GHPullRequest;
-import org.kohsuke.github.GHPullRequestCommitDetail;
 import org.kohsuke.github.GHRepository;
-import org.kohsuke.github.GHUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -133,12 +139,12 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       try (Repository gitRepo =
           repoMgr.openRepository(Project.nameKey(organisation + "/" + repoName))) {
         exitWhenCancelled();
-        fetchGitHubPullRequest(gitRepo, pr);
+        ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
 
         exitWhenCancelled();
-        List<Id> changeIds = addPullRequestToChange(pr, gitRepo);
+        Id changeId = addPullRequestToChange(pr, gitRepo, prHeadObjectId);
         status.update(
-            GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Changes " + changeIds);
+            GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Change " + changeId);
       }
     } catch (JobCancelledException e) {
       status.update(GitJobStatus.Code.CANCELLED);
@@ -156,46 +162,69 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     }
   }
 
-  private List<Id> addPullRequestToChange(GHPullRequest pr, Repository gitRepo) throws Exception {
+  private Id addPullRequestToChange(GHPullRequest pr, Repository gitRepo, ObjectId prHeadObjectId)
+      throws Exception {
+    Project gerritProject =
+        project.orElseThrow(
+            () ->
+                new InvalidChangeOperationException(
+                    "Project " + organisation + "/" + repoName + " does not exist"));
     String destinationBranch = REFS_HEADS + pr.getBase().getRef();
-    List<Id> prChanges = Lists.newArrayList();
-    ObjectId baseObjectId = ObjectId.fromString(pr.getBase().getSha());
-    ObjectId prHeadObjectId = ObjectId.fromString(pr.getHead().getSha());
+    Ref destinationRef = gitRepo.exactRef(destinationBranch);
+    if (destinationRef == null) {
+      throw new InvalidChangeOperationException("Branch " + destinationBranch + " does not exist");
+    }
 
-    try (RevWalk walk = new RevWalk(gitRepo)) {
-      walk.markUninteresting(walk.lookupCommit(baseObjectId));
-      walk.markStart(walk.lookupCommit(prHeadObjectId));
-      walk.sort(RevSort.REVERSE);
-
-      int patchNr = 1;
-      for (GHPullRequestCommitDetail ghCommitDetail : pr.listCommits()) {
-        status.update(
-            Code.SYNC,
-            "Patch #" + patchNr,
-            "Patch#" + patchNr + ": Inserting PullRequest into Gerrit");
-        RevCommit revCommit = walk.parseCommit(ObjectId.fromString(ghCommitDetail.getSha()));
-
-        GHUser prUser = pr.getUser();
-        GitHubUser gitHubUser = GitHubUser.from(prUser, revCommit.getAuthorIdent());
-
-        Account.Id pullRequestOwner = getOrRegisterAccount(gitHubUser);
-        if (project.isPresent()) {
-          Id changeId =
-              createChange.addCommitToChange(
-                  project.get(),
-                  gitRepo,
-                  destinationBranch,
-                  pullRequestOwner,
-                  revCommit,
-                  getChangeMessage(pr),
-                  String.format(TOPIC_FORMAT, Integer.valueOf(pr.getNumber())));
-          if (changeId != null) {
-            prChanges.add(changeId);
-          }
-        }
+    status.update(Code.SYNC, "Squashing", "Squashing PullRequest into a single commit");
+    try (RevWalk walk = new RevWalk(gitRepo);
+        ObjectInserter inserter = gitRepo.newObjectInserter()) {
+      RevCommit prHead = walk.parseCommit(prHeadObjectId);
+      RevCommit mergeBase =
+          findMergeBase(gitRepo, prHead, walk.parseCommit(destinationRef.getObjectId()));
+      if (mergeBase.equals(prHead)) {
+        throw new InvalidChangeOperationException(
+            "PullRequest is already merged into " + destinationBranch);
       }
 
-      return prChanges;
+      GitHubUser gitHubUser = GitHubUser.from(pr.getUser(), prHead.getAuthorIdent());
+      Account.Id pullRequestOwner = getOrRegisterAccount(gitHubUser);
+
+      PersonIdent author =
+          new PersonIdent(
+              gitHubUser.name, gitHubUser.email, pr.getCreatedAt().toInstant(), ZoneOffset.UTC);
+      CommitBuilder squash = new CommitBuilder();
+      squash.setTreeId(prHead.getTree());
+      squash.setParentId(mergeBase);
+      squash.setAuthor(author);
+      squash.setCommitter(new PersonIdent(author, Instant.now()));
+      squash.setMessage(getCommitMessage(pr));
+      ObjectId squashObjectId = inserter.insert(squash);
+      inserter.flush();
+
+      status.update(Code.SYNC, "Inserting", "Inserting PullRequest into Gerrit");
+      return createChange.addCommitToChange(
+          gerritProject,
+          gitRepo,
+          destinationBranch,
+          pullRequestOwner,
+          walk.parseCommit(squashObjectId),
+          getChangeMessage(pr, prHead),
+          String.format(TOPIC_FORMAT, Integer.valueOf(pr.getNumber())));
+    }
+  }
+
+  private static RevCommit findMergeBase(Repository gitRepo, RevCommit a, RevCommit b)
+      throws IOException, InvalidChangeOperationException {
+    try (RevWalk walk = new RevWalk(gitRepo)) {
+      walk.setRevFilter(RevFilter.MERGE_BASE);
+      walk.markStart(walk.parseCommit(a));
+      walk.markStart(walk.parseCommit(b));
+      RevCommit mergeBase = walk.next();
+      if (mergeBase == null) {
+        throw new InvalidChangeOperationException(
+            "PullRequest has no common history with the destination branch");
+      }
+      return mergeBase;
     }
   }
 
@@ -232,13 +261,39 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     }
   }
 
-  private String getChangeMessage(GHPullRequest pr) {
-    return "GitHub Pull Request: "
-        + pr.getHtmlUrl()
-        + "\n\n"
-        + pr.getTitle()
-        + "\n\n"
-        + pr.getBody();
+  private String getCommitMessage(GHPullRequest pr) {
+    StringBuilder message = new StringBuilder(pr.getTitle().strip()).append("\n\n");
+    String body = Strings.nullToEmpty(pr.getBody()).replace("\r\n", "\n").strip();
+    if (!body.isEmpty()) {
+      message.append(body).append("\n\n");
+    }
+    return message
+        .append("GitHub-Pull-Request: ")
+        .append(pr.getHtmlUrl())
+        .append("\n")
+        .append("Change-Id: ")
+        .append(getChangeKey(pr))
+        .append("\n")
+        .toString();
+  }
+
+  /**
+   * Derives the Change-Id of a pull request from its GitHub ID, which is stable across pushes to
+   * the pull request and renames of the repository, so that every import of the pull request ends
+   * up in the same change.
+   */
+  private static Change.Key getChangeKey(GHPullRequest pr) {
+    try (ObjectInserter.Formatter formatter = new ObjectInserter.Formatter()) {
+      return Change.key(
+          "I"
+              + formatter
+                  .idFor(Constants.OBJ_BLOB, Constants.encode("GitHub pull request " + pr.getId()))
+                  .name());
+    }
+  }
+
+  private String getChangeMessage(GHPullRequest pr, RevCommit prHead) {
+    return "Imported GitHub Pull Request " + pr.getHtmlUrl() + " at " + prHead.name();
   }
 
   private void exitWhenCancelled() throws JobCancelledException {
@@ -247,19 +302,22 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     }
   }
 
-  private void fetchGitHubPullRequest(Repository gitRepo, GHPullRequest pr)
-      throws GitAPIException, InvalidRemoteException, TransportException {
+  private ObjectId fetchGitHubPullRequest(Repository gitRepo, GHPullRequest pr)
+      throws GitAPIException, InvalidRemoteException, TransportException, IOException {
     status.update(Code.SYNC, "Fetching", "Fetching PullRequests from GitHub");
 
+    String prRef = "refs/pull/" + pr.getNumber() + "/head";
     try (Git git = Git.wrap(gitRepo)) {
       FetchCommand fetch = git.fetch();
       fetch.setRemote(ghRepository.getCloneUrl());
-      fetch.setRefSpecs(
-          new RefSpec(
-              "+refs/pull/" + pr.getNumber() + "/head:refs/remotes/origin/pr/" + pr.getNumber()));
+      fetch.setRefSpecs(new RefSpec("+" + prRef + ":refs/remotes/origin/pr/" + pr.getNumber()));
       fetch.setProgressMonitor(this);
       fetch.setCredentialsProvider(ghRepository.getCredentialsProvider());
-      fetch.call();
+      Ref prHead = fetch.call().getAdvertisedRef(prRef);
+      if (prHead == null) {
+        throw new IOException("GitHub did not advertise " + prRef);
+      }
+      return prHead.getObjectId();
     }
   }
 

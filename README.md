@@ -76,6 +76,11 @@ repositories.
 Hooks into the GitHub pull-request mechanism to automatically create
 a Change in Gerrit submitted for review.
 
+Each pull request is squashed into a single change on its target branch,
+based on the commit the pull request branches off from.  The Change-Id of
+the change is derived from the pull request, so that pushing to the pull
+request again adds a new patch set to the same change.
+
 How to build this plugin
 ------------------------
 
