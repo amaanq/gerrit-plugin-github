@@ -24,9 +24,10 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
 import com.google.common.collect.Lists;
 import com.google.common.io.CharStreams;
-import com.google.gerrit.entities.Account;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.gerrit.httpd.WebSession;
+import com.google.gerrit.server.account.AccountCache;
+import com.google.gerrit.server.account.AccountState;
 import com.google.gson.Gson;
 import com.google.inject.Inject;
 import com.google.inject.Injector;
@@ -45,6 +46,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -83,6 +85,7 @@ public class WebhookServlet extends HttpServlet {
   private final UserScopedProvider<GitHubLogin> loginProvider;
   private final ScopedProvider<GitHubLogin> requestScopedLoginProvider;
   private final DynamicItem<WebSession> session;
+  private final AccountCache accountCache;
 
   @Inject
   public WebhookServlet(
@@ -91,13 +94,15 @@ public class WebhookServlet extends HttpServlet {
       GitHubConfig config,
       Gson gson,
       DynamicItem<WebSession> session,
-      Injector injector) {
+      Injector injector,
+      AccountCache accountCache) {
     this.loginProvider = loginProvider;
     this.requestScopedLoginProvider = requestScopedLoginProvider;
     this.injector = injector;
     this.config = config;
     this.gson = gson;
     this.session = session;
+    this.accountCache = accountCache;
   }
 
   private WebhookEventHandler<? extends GHEventPayload> getWebhookHandler(String name) {
@@ -162,9 +167,9 @@ public class WebhookServlet extends HttpServlet {
         return;
       }
 
-      session.get().setUserAccountId(Account.Id.fromRef(config.webhookUser));
+      Optional<AccountState> account = accountCache.getByUsername(config.webhookUser);
       GitHubLogin login = loginProvider.get(config.webhookUser);
-      if (login == null || !login.isLoggedIn()) {
+      if (account.isEmpty() || login == null || !login.isLoggedIn()) {
         logger.error(
             "Cannot login to github as {}. {}.webhookUser is not correctly configured?",
             config.webhookUser,
@@ -172,6 +177,7 @@ public class WebhookServlet extends HttpServlet {
         resp.setStatus(SC_INTERNAL_SERVER_ERROR);
         return;
       }
+      session.get().setUserAccountId(account.get().account().id());
       requestScopedLoginProvider.get(req).login(login.getAccessToken());
 
       if (callHandler(handler, body)) {
