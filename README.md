@@ -73,25 +73,81 @@ a Change in Gerrit submitted for review.
 How to build this plugin
 ------------------------
 
-### Gerrit 3.3 build
+The plugin is built with [Bazel](https://bazel.build/), preferably through
+[Bazelisk](https://github.com/bazelbuild/bazelisk).  Both the legacy in-tree
+build method and the
+[Bazel module-based standalone build](https://ostrovsky.org/gerrit/bzlmod/bzlmod_presentation.html#/)
+are supported.
 
-GitHub plugin is designed to work with Gerrit 3.3 (currently in development).
-In order to build the GitHub plugin you need to have a working Gerrit 3.3
-build in place.
+In either case, the resulting `github-oauth.jar` library must be copied to
+`$GERRIT_SITE/lib`, and the `github-plugin.jar` plugin must be copied to
+`$GERRIT_SITE/plugins`.
 
-See https://gerrit-review.googlesource.com/Documentation/dev-bazel.html for a
-reference on how to build Gerrit using Bazel.
+### Standalone build
 
-Gerrit 3.3 is distributed for Java 11 only. However, the source code is compatible
-with Java 8 assuming you build it from the source repository by yourself.
+The standalone build is supported for both Gerrit 3.14 and 3.15.  Gerrit 3.14.6
+has been tested to work.
 
-The GitHub plugin can be built for Java 17 by using the `javaVersion=1.17` Maven
-parameter.
-
-Example:
+```
   git clone https://gerrit.googlesource.com/plugins/github
   cd github
-  mvn -DjavaVersion=17 install
+  bazelisk build //:github
+```
+
+`bazel-bin/github.zip` then contains both `github-oauth.jar` and
+`github-plugin.jar`, which are also available as
+`bazel-bin/github-oauth.jar` and `bazel-bin/github-plugin.jar`.
+
+To run the tests:
+
+```
+  bazelisk test //...
+```
+
+The standalone build compiles and tests the plugin against the Gerrit
+version set by `GERRIT_API_VERSION` in `MODULE.bazel`.  To build against
+another Gerrit release, e.g. Gerrit 3.14, change it and update the Bazel
+lock file:
+
+```
+  sed -i 's/^GERRIT_API_VERSION = .*/GERRIT_API_VERSION = "3.14.6"/' MODULE.bazel
+  bazelisk test --lockfile_mode=update //...
+```
+
+### Build in the Gerrit source tree
+
+This method is only supported with Gerrit 3.15.
+
+Clone or link the plugin into the `plugins` directory of the Gerrit source
+tree, and link its module fragment into Gerrit's `plugins` directory,
+replacing the placeholder file provided by Gerrit. When linking a checkout
+that was also built standalone, remove its `bazel-*` convenience symlinks
+first, as Bazel would otherwise try to load packages through them.
+
+```
+  git clone --recurse-submodules https://gerrit.googlesource.com/gerrit
+  git clone https://gerrit.googlesource.com/plugins/github
+  cd gerrit/plugins
+  ln -s ../../github .
+  rm external_plugin_deps.MODULE.bazel
+  ln -s github/external_plugin_deps.MODULE.bazel .
+  cd ..
+```
+
+Then build the plugin and run its tests from the Gerrit source tree:
+
+```
+  bazelisk build --lockfile_mode=update plugins/github
+  bazelisk test --lockfile_mode=update plugins/github/...
+```
+
+The plugin UI can be checked against Gerrit's ESLint configuration with:
+
+```
+  bazelisk test --lockfile_mode=update plugins/github/github-plugin/web:lint_test
+```
+
+The artifacts are created in `bazel-bin/plugins/github`.
 
 ### singleusergroup plugin
 
@@ -106,20 +162,6 @@ Example:
   cd gerrit
   bazelisk build plugins/singleusergroup
   cp bazel-bin/plugins/singleusergroup/singleusergroup.jar $GERRIT_SITE/plugins/.
-
-### Building GitHub integration for Gerrit
-
-Just clone the Git repository (see https://gerrit-review.googlesource.com/#/admin/projects/plugins/github)
-and do a `mvn install` from the root directory.
-This will create two JARs under github-oauth/target and github-plugin/target: the oauth is a JAR library
-to be copied to $GERRIT_SITE/lib whilst the plugin JAR has to be installed as usual under $GERRIT_SITE/plugins.
-
-Example:
-  git clone https://gerrit.googlesource.com/plugins/github
-  cd github
-  mvn install
-  cp github-oauth/target/github-oauth-*.jar $GERRIT_SITE/lib
-  cp github-plugin/target/github-plugin-*.jar $GERRIT_SITE/plugins
 
 ### Register Gerrit as a Github OAuth application ###
 
