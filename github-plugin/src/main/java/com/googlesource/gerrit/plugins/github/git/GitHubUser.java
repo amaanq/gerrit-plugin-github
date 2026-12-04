@@ -17,18 +17,18 @@ package com.googlesource.gerrit.plugins.github.git;
 import com.google.common.base.Optional;
 import com.google.common.base.Strings;
 import java.io.IOException;
+import org.eclipse.jgit.lib.PersonIdent;
 import org.kohsuke.github.GHUser;
-import org.kohsuke.github.GitUser;
 
 public class GitHubUser {
   public final String login;
   public final String name;
   public final String email;
 
-  private GitHubUser(GHUser gitHubUser, GitUser author) throws IOException {
+  private GitHubUser(GHUser gitHubUser, PersonIdent author) throws IOException {
     this.login = initLogin(gitHubUser).or(generateLogin(author.getName()));
     this.name = initFullName(gitHubUser).or(author.getName());
-    this.email = initEmail(gitHubUser).or(author.getEmail());
+    this.email = initEmail(gitHubUser).or(author.getEmailAddress());
   }
 
   private static String generateLogin(String fullName) {
@@ -49,7 +49,7 @@ public class GitHubUser {
         gitHubUser != null ? Strings.emptyToNull(gitHubUser.getName()) : null);
   }
 
-  public static GitHubUser from(GHUser gitHubUser, GitUser author) throws IOException {
+  public static GitHubUser from(GHUser gitHubUser, PersonIdent author) throws IOException {
     return new GitHubUser(gitHubUser, author);
   }
 }

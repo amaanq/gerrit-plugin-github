@@ -55,7 +55,6 @@ import org.kohsuke.github.GHPullRequest;
 import org.kohsuke.github.GHPullRequestCommitDetail;
 import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GHUser;
-import org.kohsuke.github.GitUser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -177,8 +176,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
         RevCommit revCommit = walk.parseCommit(ObjectId.fromString(ghCommitDetail.getSha()));
 
         GHUser prUser = pr.getUser();
-        GitUser commitAuthor = ghCommitDetail.getCommit().getAuthor();
-        GitHubUser gitHubUser = GitHubUser.from(prUser, commitAuthor);
+        GitHubUser gitHubUser = GitHubUser.from(prUser, revCommit.getAuthorIdent());
 
         Account.Id pullRequestOwner = getOrRegisterAccount(gitHubUser);
         if (project.isPresent()) {
