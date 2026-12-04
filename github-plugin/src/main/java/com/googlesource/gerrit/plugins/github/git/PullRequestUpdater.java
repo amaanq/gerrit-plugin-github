@@ -14,10 +14,13 @@
 
 package com.googlesource.gerrit.plugins.github.git;
 
+import com.google.common.base.Strings;
 import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.extensions.common.ChangeInfo;
+import com.google.gerrit.extensions.events.ChangeAbandonedListener;
 import com.google.gerrit.extensions.events.ChangeMergedListener;
+import com.google.gerrit.extensions.events.ChangeRestoredListener;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.gerrit.server.config.UrlFormatter;
 import com.google.gerrit.server.git.GitRepositoryManager;
@@ -45,7 +48,8 @@ import org.slf4j.LoggerFactory;
  * Anything else leaves pull requests alone.
  */
 @Singleton
-public class PullRequestUpdater implements ChangeMergedListener {
+public class PullRequestUpdater
+    implements ChangeMergedListener, ChangeAbandonedListener, ChangeRestoredListener {
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestUpdater.class);
 
   private static final Pattern PULL_REQUEST_FOOTER =
@@ -97,6 +101,37 @@ public class PullRequestUpdater implements ChangeMergedListener {
                   + " through "
                   + changeReference
                   + ".");
+        });
+  }
+
+  @Override
+  public void onChangeAbandoned(ChangeAbandonedListener.Event event) {
+    String reason = Strings.nullToEmpty(event.getReason()).strip();
+    updateLater(
+        event.getChange(),
+        (pr, changeReference) -> {
+          if (pr.getState() != GHIssueState.OPEN) {
+            return;
+          }
+          pr.close();
+          pr.comment(
+              "This pull request was closed as its change was abandoned: "
+                  + changeReference
+                  + (reason.isEmpty() ? "" : "\n\n" + reason));
+        });
+  }
+
+  @Override
+  public void onChangeRestored(ChangeRestoredListener.Event event) {
+    updateLater(
+        event.getChange(),
+        (pr, changeReference) -> {
+          if (pr.getState() != GHIssueState.CLOSED || pr.isMerged()) {
+            return;
+          }
+          pr.reopen();
+          pr.comment(
+              "This pull request was reopened as its change was restored: " + changeReference);
         });
   }
 

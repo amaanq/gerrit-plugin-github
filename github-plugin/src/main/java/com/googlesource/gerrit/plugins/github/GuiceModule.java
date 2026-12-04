@@ -14,7 +14,9 @@
 
 package com.googlesource.gerrit.plugins.github;
 
+import com.google.gerrit.extensions.events.ChangeAbandonedListener;
 import com.google.gerrit.extensions.events.ChangeMergedListener;
+import com.google.gerrit.extensions.events.ChangeRestoredListener;
 import com.google.gerrit.extensions.registration.DynamicSet;
 import com.google.gerrit.extensions.restapi.RestApiModule;
 import com.google.gerrit.extensions.webui.TopMenu;
@@ -53,6 +55,8 @@ public class GuiceModule extends AbstractModule {
     DynamicSet.bind(binder(), GroupBackend.class).to(GitHubGroupBackend.class);
     DynamicSet.bind(binder(), EventListener.class).to(ReplicationStatusListener.class);
     DynamicSet.bind(binder(), ChangeMergedListener.class).to(PullRequestUpdater.class);
+    DynamicSet.bind(binder(), ChangeAbandonedListener.class).to(PullRequestUpdater.class);
+    DynamicSet.bind(binder(), ChangeRestoredListener.class).to(PullRequestUpdater.class);
 
     install(new FactoryModuleBuilder().build(GitHubOrganisationGroup.Factory.class));
     install(new FactoryModuleBuilder().build(GitHubGroupMembership.Factory.class));

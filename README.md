@@ -91,7 +91,8 @@ account of the `webhookUser`, which is best a dedicated bot account.  When a
 pull request is first imported, a comment on the pull request links to its
 change.  When the change is merged, the pull request is closed with a comment
 linking to the merged commit, as GitHub cannot tell that the squashed commit
-merged the pull request.
+merged the pull request.  Likewise, abandoning or restoring the change closes
+or reopens the pull request.
 
 Draft pull requests are imported as work-in-progress changes, and converting
 a pull request to a draft or marking it as ready for review does the same to
