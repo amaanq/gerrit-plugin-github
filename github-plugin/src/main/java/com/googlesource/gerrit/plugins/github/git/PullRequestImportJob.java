@@ -15,7 +15,6 @@ package com.googlesource.gerrit.plugins.github.git;
 
 import static com.google.gerrit.entities.RefNames.REFS_HEADS;
 
-import com.google.common.base.Strings;
 import com.google.common.util.concurrent.Striped;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.entities.Change;
@@ -232,7 +231,9 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       squash.setParentId(base.parent());
       squash.setAuthor(author);
       squash.setCommitter(new PersonIdent(author, Instant.now()));
-      squash.setMessage(getCommitMessage(pr));
+      squash.setMessage(
+          PullRequestCommitMessage.format(
+              pr.getTitle(), pr.getBody(), pr.getHtmlUrl().toString(), getChangeKey(pr)));
       ObjectId squashObjectId = inserter.insert(squash);
       inserter.flush();
       List<String> groups =
@@ -387,22 +388,6 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       LOG.error("Unable to get external id for " + scheme + ":" + id, e);
       return Optional.empty();
     }
-  }
-
-  private String getCommitMessage(GHPullRequest pr) {
-    StringBuilder message = new StringBuilder(pr.getTitle().strip()).append("\n\n");
-    String body = Strings.nullToEmpty(pr.getBody()).replace("\r\n", "\n").strip();
-    if (!body.isEmpty()) {
-      message.append(body).append("\n\n");
-    }
-    return message
-        .append("GitHub-Pull-Request: ")
-        .append(pr.getHtmlUrl())
-        .append("\n")
-        .append("Change-Id: ")
-        .append(getChangeKey(pr))
-        .append("\n")
-        .toString();
   }
 
   /**
