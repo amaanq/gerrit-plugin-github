@@ -296,14 +296,15 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
 
   private SquashBase findSquashBase(
       GHPullRequest pr, Repository gitRepo, RevWalk walk, RevCommit prHead) throws Exception {
-    Optional<GHPullRequest> stackedOn = findStackedOnPullRequest(pr);
-    if (stackedOn.isPresent()) {
-      return findStackedSquashBase(stackedOn.get(), gitRepo, walk, prHead);
-    }
-
     String destinationBranch = REFS_HEADS + pr.getBase().getRef();
     Ref destinationRef = gitRepo.exactRef(destinationBranch);
     if (destinationRef == null) {
+      // Branches are only copied from GitHub when the repository is imported, so the base branch
+      // of a pull request that Gerrit does not have may be the head branch of another one.
+      Optional<GHPullRequest> stackedOn = findStackedOnPullRequest(pr);
+      if (stackedOn.isPresent()) {
+        return findStackedSquashBase(stackedOn.get(), gitRepo, walk, prHead);
+      }
       throw new InvalidChangeOperationException("Branch " + destinationBranch + " does not exist");
     }
 
