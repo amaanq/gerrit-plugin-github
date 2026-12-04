@@ -86,6 +86,11 @@ the pull request again adds a new patch set to the same change.
 Pull requests stacked on top of each other, for example with `gh stack`, are
 imported as a relation chain on the branch the bottom pull request targets.
 
+The plugin keeps pull requests in sync with their changes as the GitHub
+account of the `webhookUser`, which is best a dedicated bot account.  When a
+pull request is first imported, a comment on the pull request links to its
+change.
+
 How to build this plugin
 ------------------------
 

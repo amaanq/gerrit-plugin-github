@@ -22,6 +22,7 @@ import com.google.gerrit.entities.Change.Id;
 import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.entities.Project.NameKey;
+import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.gerrit.extensions.restapi.BadRequestException;
 import com.google.gerrit.extensions.restapi.ResourceConflictException;
 import com.google.gerrit.extensions.restapi.UnprocessableEntityException;
@@ -29,6 +30,7 @@ import com.google.gerrit.server.account.AccountImporter;
 import com.google.gerrit.server.account.externalids.ExternalId;
 import com.google.gerrit.server.account.externalids.ExternalIds;
 import com.google.gerrit.server.config.AuthConfig;
+import com.google.gerrit.server.config.UrlFormatter;
 import com.google.gerrit.server.git.GitRepositoryManager;
 import com.google.gerrit.server.git.GroupCollector;
 import com.google.gerrit.server.notedb.ChangeNotes;
@@ -104,6 +106,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private final int jobIndex;
   private final ExternalIds externalIds;
   private final ChangeNotes.Factory changeNotesFactory;
+  private final GitHubBot gitHubBot;
+  private final DynamicItem<UrlFormatter> urlFormatter;
   private PullRequestCreateChange createChange;
   private Optional<Project> project;
   private GitJobStatus status;
@@ -122,6 +126,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       ExternalIds externalIds,
       AuthConfig authConfig,
       ChangeNotes.Factory changeNotesFactory,
+      GitHubBot gitHubBot,
+      DynamicItem<UrlFormatter> urlFormatter,
       @Assisted("index") int jobIndex,
       @Assisted("organisation") String organisation,
       @Assisted("name") String repoName,
@@ -140,6 +146,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     this.accountImporter = accountImporter;
     this.externalIds = externalIds;
     this.changeNotesFactory = changeNotesFactory;
+    this.gitHubBot = gitHubBot;
+    this.urlFormatter = urlFormatter;
   }
 
   private Optional<Project> fetchGerritProject(
@@ -207,8 +215,34 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
 
     exitWhenCancelled();
-    return new ImportedPullRequest(
-        addPullRequestToChange(pr, gitRepo, prHeadObjectId).changeId(), prHeadObjectId);
+    PullRequestCreateChange.Result result = addPullRequestToChange(pr, gitRepo, prHeadObjectId);
+    if (result.outcome() == PullRequestCreateChange.Outcome.CREATED) {
+      commentChangeUrl(pr, result.changeId());
+    }
+    return new ImportedPullRequest(result.changeId(), prHeadObjectId);
+  }
+
+  /** Tells the pull request where it is reviewed, failing silently as the import succeeded. */
+  private void commentChangeUrl(GHPullRequest pr, Id changeId) {
+    Project.NameKey projectName = Project.nameKey(organisation + "/" + repoName);
+    Optional<String> changeUrl = urlFormatter.get().getChangeViewUrl(projectName, changeId);
+    if (changeUrl.isEmpty()) {
+      LOG.warn("Cannot link pull request {} to change {}: no web URL", pr.getHtmlUrl(), changeId);
+      return;
+    }
+    try {
+      Optional<GHPullRequest> botPr = gitHubBot.getPullRequest(projectName, pr.getNumber());
+      if (botPr.isPresent()) {
+        botPr
+            .get()
+            .comment(
+                "This pull request is reviewed on Gerrit: "
+                    + changeUrl.get()
+                    + "\n\nPushing to this pull request adds new patch sets to the change.");
+      }
+    } catch (IOException e) {
+      LOG.warn("Cannot link pull request {} to change {}", pr.getHtmlUrl(), changeId, e);
+    }
   }
 
   private PullRequestCreateChange.Result addPullRequestToChange(
