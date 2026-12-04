@@ -37,6 +37,7 @@ import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import com.googlesource.gerrit.plugins.github.oauth.UserScopedProvider;
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.StringReader;
 import java.io.UnsupportedEncodingException;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
@@ -54,6 +55,8 @@ import javax.servlet.http.HttpServletResponse;
 import org.apache.commons.codec.DecoderException;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.StringUtils;
+import org.kohsuke.github.GHEventPayload;
+import org.kohsuke.github.GitHub;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -72,7 +75,8 @@ public class WebhookServlet extends HttpServlet {
 
   private final Gson gson;
 
-  private final Map<String, WebhookEventHandler<?>> handlerByName = new ConcurrentHashMap<>();
+  private final Map<String, WebhookEventHandler<? extends GHEventPayload>> handlerByName =
+      new ConcurrentHashMap<>();
   private final Injector injector;
   private final GitHubConfig config;
 
@@ -96,13 +100,13 @@ public class WebhookServlet extends HttpServlet {
     this.session = session;
   }
 
-  private WebhookEventHandler<?> getWebhookHandler(String name) {
+  private WebhookEventHandler<? extends GHEventPayload> getWebhookHandler(String name) {
     if (name == null) {
       logger.error("Null event name: cannot find any handler for it");
       return null;
     }
 
-    WebhookEventHandler<?> handler = handlerByName.get(name);
+    WebhookEventHandler<? extends GHEventPayload> handler = handlerByName.get(name);
     if (handler != null) {
       return handler;
     }
@@ -110,7 +114,7 @@ public class WebhookServlet extends HttpServlet {
     try {
       String className = eventClassName(name);
       Class<?> clazz = Class.forName(className);
-      handler = (WebhookEventHandler<?>) injector.getInstance(clazz);
+      handler = (WebhookEventHandler<? extends GHEventPayload>) injector.getInstance(clazz);
       handlerByName.put(name, handler);
       logger.info("Loaded {}", clazz.getName());
     } catch (ClassNotFoundException e) {
@@ -143,7 +147,8 @@ public class WebhookServlet extends HttpServlet {
       return;
     }
 
-    WebhookEventHandler<?> handler = getWebhookHandler(req.getHeader("X-Github-Event"));
+    WebhookEventHandler<? extends GHEventPayload> handler =
+        getWebhookHandler(req.getHeader("X-Github-Event"));
     if (handler == null) {
       resp.sendError(SC_NOT_FOUND);
       return;
@@ -169,7 +174,7 @@ public class WebhookServlet extends HttpServlet {
       }
       requestScopedLoginProvider.get(req).login(login.getAccessToken());
 
-      if (callHander(handler, body)) {
+      if (callHandler(handler, body)) {
         resp.setStatus(SC_NO_CONTENT);
       } else {
         resp.sendError(SC_INTERNAL_SERVER_ERROR);
@@ -177,9 +182,10 @@ public class WebhookServlet extends HttpServlet {
     }
   }
 
-  private <T> boolean callHander(WebhookEventHandler<T> handler, String jsonBody)
-      throws IOException {
-    T payload = gson.fromJson(jsonBody, handler.getPayloadType());
+  private <T extends GHEventPayload> boolean callHandler(
+      WebhookEventHandler<T> handler, String jsonBody) throws IOException {
+    T payload =
+        GitHub.offline().parseEventPayload(new StringReader(jsonBody), handler.getPayloadType());
     if (payload != null) {
       return handler.doAction(payload);
     }
