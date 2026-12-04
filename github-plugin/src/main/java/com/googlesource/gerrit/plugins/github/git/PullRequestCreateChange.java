@@ -106,14 +106,7 @@ public class PullRequestCreateChange {
             project.getNameKey(), userFactory.create(pullRequestOwner), Instant.now())) {
 
       return internalAddCommitToChange(
-          bu,
-          project,
-          repo,
-          destinationBranch,
-          pullRequestOwner,
-          pullRequestCommit,
-          pullRequestMessage,
-          topic);
+          bu, project, repo, destinationBranch, pullRequestCommit, pullRequestMessage, topic);
     }
   }
 
@@ -122,7 +115,6 @@ public class PullRequestCreateChange {
       final Project project,
       final Repository repo,
       final String destinationBranch,
-      final Account.Id pullRequestOwner,
       final RevCommit pullRequestCommit,
       final String pullRequestMesage,
       final String topic)
@@ -195,16 +187,7 @@ public class PullRequestCreateChange {
 
     // Change key not found on destination branch. We can create a new
     // change.
-    return createNewChange(
-        bu,
-        changeKey,
-        project.getNameKey(),
-        destRef,
-        pullRequestOwner,
-        pullRequestCommit,
-        destinationBranch,
-        pullRequestMesage,
-        topic);
+    return createNewChange(bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic);
   }
 
   private List<ChangeData> queryChangesForSha1(String pullRequestSha1) {
@@ -242,28 +225,17 @@ public class PullRequestCreateChange {
 
   private Change.Id createNewChange(
       BatchUpdate bu,
-      Change.Key changeKey,
-      Project.NameKey project,
-      Ref destRef,
-      Account.Id pullRequestOwner,
       RevCommit pullRequestCommit,
       String refName,
       String pullRequestMessage,
       String topic)
       throws UpdateException, RestApiException, IOException {
-    Change change =
-        new Change(
-            changeKey,
-            Change.id(sequences.nextChangeId()),
-            pullRequestOwner,
-            BranchNameKey.create(project, destRef.getName()),
-            Instant.now());
-    if (topic != null) {
-      change.setTopic(topic);
-    }
-    ChangeInserter ins = changeInserterFactory.create(change.getId(), pullRequestCommit, refName);
+    ChangeInserter ins =
+        changeInserterFactory.create(
+            Change.id(sequences.nextChangeId()), pullRequestCommit, refName);
 
     ins.setMessage(pullRequestMessage);
+    ins.setTopic(topic);
     bu.insertChange(ins);
     bu.execute();
 
