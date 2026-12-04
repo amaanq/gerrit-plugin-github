@@ -17,7 +17,6 @@ import static com.google.gerrit.entities.RefNames.REFS_HEADS;
 
 import com.google.common.util.concurrent.Striped;
 import com.google.gerrit.entities.Account;
-import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.Change.Id;
 import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
@@ -58,7 +57,6 @@ import org.eclipse.jgit.api.errors.InvalidRemoteException;
 import org.eclipse.jgit.api.errors.TransportException;
 import org.eclipse.jgit.errors.ConfigInvalidException;
 import org.eclipse.jgit.lib.CommitBuilder;
-import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectInserter;
 import org.eclipse.jgit.lib.PersonIdent;
@@ -277,7 +275,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
               author,
               listCommits(gitRepo, prHead, base.pullRequestBase()),
               pr.getHtmlUrl().toString(),
-              getChangeKey(pr)));
+              PullRequestChangeKey.of(pr)));
       ObjectId squashObjectId = inserter.insert(squash);
       inserter.flush();
       List<String> groups =
@@ -453,21 +451,6 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     } catch (IOException e) {
       LOG.error("Unable to get external id for " + scheme + ":" + id, e);
       return Optional.empty();
-    }
-  }
-
-  /**
-   * Derives the Change-Id of a pull request from its GitHub ID, which is stable across pushes to
-   * the pull request and renames of the repository, so that every import of the pull request ends
-   * up in the same change.
-   */
-  private static Change.Key getChangeKey(GHPullRequest pr) {
-    try (ObjectInserter.Formatter formatter = new ObjectInserter.Formatter()) {
-      return Change.key(
-          "I"
-              + formatter
-                  .idFor(Constants.OBJ_BLOB, Constants.encode("GitHub pull request " + pr.getId()))
-                  .name());
     }
   }
 
