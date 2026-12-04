@@ -1,0 +1,94 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  standalone:
+    name: Standalone (Gerrit ${{ matrix.gerrit-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        gerrit-version:
+          - "3.14.6"
+          - "3.15.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: standalone-${{ matrix.gerrit-version }}
+          repository-cache: true
+
+      - name: Select Gerrit API version
+        run: |
+          sed -i 's/^GERRIT_API_VERSION = .*/GERRIT_API_VERSION = "${{ matrix.gerrit-version }}"/' MODULE.bazel
+          grep '^GERRIT_API_VERSION = ' MODULE.bazel
+
+      # The committed MODULE.bazel.lock matches the default Gerrit API version
+      # only, hence the lock file is updated for the other versions.
+      - name: Build
+        run: bazelisk build --lockfile_mode=update //...
+
+      - name: Test
+        run: bazelisk test --lockfile_mode=update //...
+
+  in-tree:
+    name: In Gerrit tree (Gerrit ${{ matrix.gerrit-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        gerrit-version:
+          - "3.15.0"
+    steps:
+      - name: Check out Gerrit
+        run: |
+          git clone --depth 1 --branch v${{ matrix.gerrit-version }} \
+            https://gerrit.googlesource.com/gerrit gerrit
+          git -C gerrit submodule update --init --recursive \
+            modules/gitiles modules/java-prettify modules/jgit plugins/replication
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: gerrit/plugins/github
+
+      - name: Wire the plugin into the Gerrit tree
+        working-directory: gerrit/plugins
+        run: |
+          rm external_plugin_deps.MODULE.bazel
+          ln -s github/external_plugin_deps.MODULE.bazel .
+
+      - uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
+        with:
+          bazelisk-cache: true
+          disk-cache: in-tree-${{ matrix.gerrit-version }}
+          module-root: gerrit
+          repository-cache: true
+
+      # Wiring in the plugin changes Gerrit's module graph, hence the Gerrit
+      # lock file has to be updated.
+      - name: Build
+        working-directory: gerrit
+        run: bazelisk build --lockfile_mode=update plugins/github
+
+      - name: Test
+        working-directory: gerrit
+        run: bazelisk test --lockfile_mode=update plugins/github/...
+
+      # The lint test is tagged manual, and cannot be combined with the other
+      # targets of the package because of conflicting actions.
+      - name: Lint
+        working-directory: gerrit
+        run: bazelisk test --lockfile_mode=update plugins/github/github-plugin/web:lint_test
