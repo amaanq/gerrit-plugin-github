@@ -1,11 +1,17 @@
-# DEPRECATION NOTICE
+# DISCLAIMER
 
-GerritForge has decided to [change the license to BSL](https://gitenterprise.me/2025/09/30/re-licensing-gerritforge-plugins-welcome-to-gerrit-enterprise/)
-therefore the Apache 2.0 version of this plugin is deprecated.
-The recommended version of the github plugin is on [GitHub](https://github.com/GerritForge/github)
-and the development continues on [GerritHub.io](https://review.gerrithub.io/admin/repos/GerritForge/github,general).
+This plugin is a fork of the
+[original Gerrit GitHub plugin](https://gerrit.googlesource.com/plugins/github),
+which is under the Apache 2 license and is currently deprecated, to make it work
+with the latest versions of Gerrit.
 
-GitHub plugin (DEPRECATED)
+**This plugin is maintained for personal use, on a best-effort basis, with no
+guarantees of correctness or support.  New features are currently not accepted.**
+
+For an officially-supported plugin, please instead look at the
+[GerritForge GitHub plugin](https://github.com/GerritForge/github) instead.
+
+Gerrit GitHub plugin
 =============
 This plugin allows existing GitHub repositories to be integrated
 as Gerrit projects.
@@ -31,8 +37,8 @@ The reason for using GitHub and Gerrit together are:
 a) GitHub is widely recognised and accessible by lots of world-wide sites.
 b) Using a public GitHub repo allows to "off-load" a lot of git pull traffic.
 c) Pull-request allows novice users to start getting involved.
-d) Gerrit code-review define the quality gates for avoiding "noise" of unstructured
-   contributions.
+d) Gerrit code-review define the quality gates for avoiding "noise" of
+   unstructured contributions.
 
 Why a Gerrit plugin ?
 ---------------------
