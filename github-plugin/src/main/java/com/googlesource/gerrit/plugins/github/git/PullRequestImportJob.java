@@ -148,11 +148,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       Lock importLock = IMPORT_LOCKS.get(projectName);
       importLock.lockInterruptibly();
       try (Repository gitRepo = repoMgr.openRepository(projectName)) {
-        exitWhenCancelled();
-        ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
-
-        exitWhenCancelled();
-        Id changeId = addPullRequestToChange(pr, gitRepo, prHeadObjectId);
+        Id changeId = importPullRequest(pr, gitRepo);
         status.update(
             GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Change " + changeId);
       } finally {
@@ -174,6 +170,17 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     }
   }
 
+  /** Where the squashed commit of a pull request goes. */
+  private record SquashBase(String branch, RevCommit parent) {}
+
+  private Id importPullRequest(GHPullRequest pr, Repository gitRepo) throws Exception {
+    exitWhenCancelled();
+    ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
+
+    exitWhenCancelled();
+    return addPullRequestToChange(pr, gitRepo, prHeadObjectId);
+  }
+
   private Id addPullRequestToChange(GHPullRequest pr, Repository gitRepo, ObjectId prHeadObjectId)
       throws Exception {
     Project gerritProject =
@@ -181,22 +188,12 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
             () ->
                 new InvalidChangeOperationException(
                     "Project " + organisation + "/" + repoName + " does not exist"));
-    String destinationBranch = REFS_HEADS + pr.getBase().getRef();
-    Ref destinationRef = gitRepo.exactRef(destinationBranch);
-    if (destinationRef == null) {
-      throw new InvalidChangeOperationException("Branch " + destinationBranch + " does not exist");
-    }
 
     status.update(Code.SYNC, "Squashing", "Squashing PullRequest into a single commit");
     try (RevWalk walk = new RevWalk(gitRepo);
         ObjectInserter inserter = gitRepo.newObjectInserter()) {
       RevCommit prHead = walk.parseCommit(prHeadObjectId);
-      RevCommit mergeBase =
-          findMergeBase(gitRepo, prHead, walk.parseCommit(destinationRef.getObjectId()));
-      if (mergeBase.equals(prHead)) {
-        throw new InvalidChangeOperationException(
-            "PullRequest is already merged into " + destinationBranch);
-      }
+      SquashBase base = findSquashBase(pr, gitRepo, walk, prHead);
 
       GitHubUser gitHubUser = GitHubUser.from(pr.getUser(), prHead.getAuthorIdent());
       Account.Id pullRequestOwner = getOrRegisterAccount(gitHubUser);
@@ -206,7 +203,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
               gitHubUser.name, gitHubUser.email, pr.getCreatedAt().toInstant(), ZoneOffset.UTC);
       CommitBuilder squash = new CommitBuilder();
       squash.setTreeId(prHead.getTree());
-      squash.setParentId(mergeBase);
+      squash.setParentId(base.parent());
       squash.setAuthor(author);
       squash.setCommitter(new PersonIdent(author, Instant.now()));
       squash.setMessage(getCommitMessage(pr));
@@ -217,12 +214,30 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       return createChange.addCommitToChange(
           gerritProject,
           gitRepo,
-          destinationBranch,
+          base.branch(),
           pullRequestOwner,
           walk.parseCommit(squashObjectId),
           getChangeMessage(pr, prHead),
           String.format(TOPIC_FORMAT, Integer.valueOf(pr.getNumber())));
     }
+  }
+
+  private SquashBase findSquashBase(
+      GHPullRequest pr, Repository gitRepo, RevWalk walk, RevCommit prHead)
+      throws IOException, InvalidChangeOperationException {
+    String destinationBranch = REFS_HEADS + pr.getBase().getRef();
+    Ref destinationRef = gitRepo.exactRef(destinationBranch);
+    if (destinationRef == null) {
+      throw new InvalidChangeOperationException("Branch " + destinationBranch + " does not exist");
+    }
+
+    RevCommit mergeBase =
+        findMergeBase(gitRepo, prHead, walk.parseCommit(destinationRef.getObjectId()));
+    if (mergeBase.equals(prHead)) {
+      throw new InvalidChangeOperationException(
+          "PullRequest is already merged into " + destinationBranch);
+    }
+    return new SquashBase(destinationBranch, walk.parseCommit(mergeBase));
   }
 
   private static RevCommit findMergeBase(Repository gitRepo, RevCommit a, RevCommit b)
