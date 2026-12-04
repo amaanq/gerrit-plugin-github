@@ -95,7 +95,9 @@ merged the pull request.
 
 Draft pull requests are imported as work-in-progress changes, and converting
 a pull request to a draft or marking it as ready for review does the same to
-its change.
+its change.  Closing a pull request abandons its change, reopening it restores
+the change, and editing its title or description updates the commit message of
+the change.
 
 How to build this plugin
 ------------------------

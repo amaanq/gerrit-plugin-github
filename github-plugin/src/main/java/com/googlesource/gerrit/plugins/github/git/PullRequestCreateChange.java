@@ -21,6 +21,9 @@ import com.google.gerrit.entities.BranchNameKey;
 import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
+import com.google.gerrit.extensions.api.GerritApi;
+import com.google.gerrit.extensions.api.changes.AbandonInput;
+import com.google.gerrit.extensions.api.changes.RestoreInput;
 import com.google.gerrit.extensions.restapi.RestApiException;
 import com.google.gerrit.server.ChangeUtil;
 import com.google.gerrit.server.IdentifiedUser;
@@ -36,10 +39,13 @@ import com.google.gerrit.server.query.change.ChangeData;
 import com.google.gerrit.server.query.change.InternalChangeQuery;
 import com.google.gerrit.server.update.BatchUpdate;
 import com.google.gerrit.server.update.UpdateException;
+import com.google.gerrit.server.util.ManualRequestContext;
+import com.google.gerrit.server.util.OneOffRequestContext;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import java.io.IOException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.eclipse.jgit.lib.ObjectId;
@@ -60,6 +66,8 @@ public class PullRequestCreateChange {
   private final GenericFactory userFactory;
   private final Provider<InternalChangeQuery> queryProvider;
   private final BatchUpdate.Factory updateFactory;
+  private final OneOffRequestContext requestContext;
+  private final GerritApi gApi;
   private final WorkInProgressOp.Factory workInProgressOpFactory;
   private final Sequences sequences;
 
@@ -70,6 +78,8 @@ public class PullRequestCreateChange {
       IdentifiedUser.GenericFactory userFactory,
       Provider<InternalChangeQuery> queryProvider,
       BatchUpdate.Factory batchUpdateFactory,
+      OneOffRequestContext requestContext,
+      GerritApi gApi,
       WorkInProgressOp.Factory workInProgressOpFactory,
       Sequences sequences) {
     this.changeInserterFactory = changeInserterFactory;
@@ -77,6 +87,8 @@ public class PullRequestCreateChange {
     this.userFactory = userFactory;
     this.queryProvider = queryProvider;
     this.updateFactory = batchUpdateFactory;
+    this.requestContext = requestContext;
+    this.gApi = gApi;
     this.workInProgressOpFactory = workInProgressOpFactory;
     this.sequences = sequences;
   }
@@ -173,6 +185,12 @@ public class PullRequestCreateChange {
               + destinationBranch);
     }
 
+    if (destChanges.size() == 1 && destChanges.get(0).change().isAbandoned()) {
+      // The pull request was closed then reopened.
+      restoreChange(project.getNameKey(), destChanges.get(0).change());
+      destChanges = queryProvider.get().byLegacyChangeId(destChanges.get(0).getId());
+    }
+
     if (destChanges.size() == 1) {
       // The change key exists on the destination branch: adding a new
       // patch-set
@@ -224,6 +242,37 @@ public class PullRequestCreateChange {
     return workInProgress
         ? "GitHub Pull Request converted to draft"
         : "GitHub Pull Request marked as ready for review";
+  }
+
+  /**
+   * Abandons the open changes of a project with a Change-Id, as their owners.
+   *
+   * @return the abandoned changes.
+   */
+  public List<Change.Id> abandonChanges(
+      Project.NameKey project, Change.Key changeKey, String message) throws RestApiException {
+    List<Change.Id> abandoned = new ArrayList<>();
+    for (ChangeData changeData : queryProvider.get().byKey(changeKey)) {
+      Change change = changeData.change();
+      if (!change.getProject().equals(project) || !change.isNew()) {
+        continue;
+      }
+      try (ManualRequestContext ctx = requestContext.openAs(change.getOwner())) {
+        AbandonInput input = new AbandonInput();
+        input.message = message;
+        gApi.changes().id(project.get(), change.getId().get()).abandon(input);
+      }
+      abandoned.add(change.getId());
+    }
+    return abandoned;
+  }
+
+  private void restoreChange(Project.NameKey project, Change change) throws RestApiException {
+    try (ManualRequestContext ctx = requestContext.openAs(change.getOwner())) {
+      RestoreInput input = new RestoreInput();
+      input.message = "GitHub Pull Request reopened";
+      gApi.changes().id(project.get(), change.getId().get()).restore(input);
+    }
   }
 
   private static boolean hasSameContent(Repository repo, ObjectId commitId, RevCommit other)

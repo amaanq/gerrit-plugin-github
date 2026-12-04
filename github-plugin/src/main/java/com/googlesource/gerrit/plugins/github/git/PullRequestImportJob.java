@@ -173,9 +173,13 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       Lock importLock = IMPORT_LOCKS.get(projectName);
       importLock.lockInterruptibly();
       try (Repository gitRepo = repoMgr.openRepository(projectName)) {
-        Id changeId = importPullRequest(pr, gitRepo).changeId();
-        status.update(
-            GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Change " + changeId);
+        if (pr.getState() == GHIssueState.CLOSED) {
+          closePullRequest(pr, projectName);
+        } else {
+          Id changeId = importPullRequest(pr, gitRepo).changeId();
+          status.update(
+              GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Change " + changeId);
+        }
       } finally {
         importLock.unlock();
       }
@@ -193,6 +197,23 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
           e);
       status.update(GitJobStatus.Code.FAILED, "Failed", e.getLocalizedMessage());
     }
+  }
+
+  /**
+   * Abandons the changes of a closed pull request, unless the pull request was merged on GitHub, in
+   * which case it is not up to the plugin to decide what to do with them.
+   */
+  private void closePullRequest(GHPullRequest pr, Project.NameKey projectName) throws Exception {
+    if (pr.isMerged()) {
+      LOG.warn("Pull request {} was merged on GitHub: leaving its changes alone", pr.getHtmlUrl());
+      status.update(GitJobStatus.Code.COMPLETE, "Merged", "PullRequest was merged on GitHub");
+      return;
+    }
+    List<Id> changeIds =
+        createChange.abandonChanges(
+            projectName, PullRequestChangeKey.of(pr), "GitHub Pull Request closed");
+    status.update(
+        GitJobStatus.Code.COMPLETE, "Closed", "PullRequest closed: abandoned Changes " + changeIds);
   }
 
   /** A pull request imported as a change, along with the pull request head it was imported at. */

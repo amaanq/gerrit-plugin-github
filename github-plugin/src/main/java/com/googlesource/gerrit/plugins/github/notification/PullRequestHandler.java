@@ -35,9 +35,19 @@ import org.slf4j.LoggerFactory;
 class PullRequestHandler implements WebhookEventHandler<PullRequest> {
   private static final Logger logger = LoggerFactory.getLogger(PullRequestHandler.class);
 
-  /** The actions on pull requests that their import keeps their changes in sync with. */
+  /**
+   * The actions on pull requests that their import keeps their changes in sync with, which closes
+   * the changes of closed pull requests.
+   */
   private static final ImmutableSet<String> IMPORTED_ACTIONS =
-      ImmutableSet.of("opened", "synchronize", "converted_to_draft", "ready_for_review");
+      ImmutableSet.of(
+          "opened",
+          "synchronize",
+          "edited",
+          "closed",
+          "reopened",
+          "converted_to_draft",
+          "ready_for_review");
 
   private final Provider<PullRequestImporter> prImportProvider;
 
