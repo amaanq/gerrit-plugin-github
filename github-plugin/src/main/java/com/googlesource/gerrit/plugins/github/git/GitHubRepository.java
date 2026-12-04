@@ -19,15 +19,17 @@ import com.googlesource.gerrit.plugins.github.GitHubURL;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
 import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import java.io.IOException;
-import lombok.experimental.Delegate;
+import java.util.Map;
 import org.eclipse.jgit.errors.UnsupportedCredentialItem;
 import org.eclipse.jgit.transport.CredentialItem;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.URIish;
+import org.kohsuke.github.GHBranch;
+import org.kohsuke.github.GHRef;
 import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GitHub;
 
-public class GitHubRepository extends GHRepository {
+public class GitHubRepository {
   public interface Factory {
     GitHubRepository create(
         @Assisted("organisation") String organisation, @Assisted("repository") String repository);
@@ -39,7 +41,7 @@ public class GitHubRepository extends GHRepository {
   private final String username;
   private final String password;
 
-  @Delegate private GHRepository ghRepository;
+  private final GHRepository ghRepository;
 
   public String getCloneUrl() {
     return cloneUrl.replace("://", "://" + username + "@");
@@ -68,6 +70,26 @@ public class GitHubRepository extends GHRepository {
     this.username = ghLogin.getMyself().getLogin();
     this.password = ghLogin.getAccessToken();
     this.ghRepository = gh.getRepository(organisation + "/" + repository);
+  }
+
+  public boolean isPrivate() {
+    return ghRepository.isPrivate();
+  }
+
+  public String getDefaultBranch() {
+    return ghRepository.getDefaultBranch();
+  }
+
+  public int getSize() {
+    return ghRepository.getSize();
+  }
+
+  public GHRef[] getRefs() throws IOException {
+    return ghRepository.getRefs();
+  }
+
+  public Map<String, GHBranch> getBranches() throws IOException {
+    return ghRepository.getBranches();
   }
 
   public CredentialsProvider getCredentialsProvider() {
