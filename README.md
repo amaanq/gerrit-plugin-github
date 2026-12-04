@@ -81,6 +81,9 @@ based on the commit the pull request branches off from.  The Change-Id of
 the change is derived from the pull request, so that pushing to the pull
 request again adds a new patch set to the same change.
 
+Pull requests stacked on top of each other, for example with `gh stack`, are
+imported as a relation chain on the branch the bottom pull request targets.
+
 How to build this plugin
 ------------------------
 

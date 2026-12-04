@@ -84,7 +84,8 @@ public class PullRequestCreateChange {
       final Account.Id pullRequestOwner,
       final RevCommit pullRequestCommit,
       final String pullRequestMessage,
-      final String topic)
+      final String topic,
+      final List<String> groups)
       throws NoSuchChangeException,
           IOException,
           InvalidChangeOperationException,
@@ -95,7 +96,14 @@ public class PullRequestCreateChange {
             project.getNameKey(), userFactory.create(pullRequestOwner), Instant.now())) {
 
       return internalAddCommitToChange(
-          bu, project, repo, destinationBranch, pullRequestCommit, pullRequestMessage, topic);
+          bu,
+          project,
+          repo,
+          destinationBranch,
+          pullRequestCommit,
+          pullRequestMessage,
+          topic,
+          groups);
     }
   }
 
@@ -106,7 +114,8 @@ public class PullRequestCreateChange {
       final String destinationBranch,
       final RevCommit pullRequestCommit,
       final String pullRequestMesage,
-      final String topic)
+      final String topic,
+      final List<String> groups)
       throws InvalidChangeOperationException, IOException, UpdateException, RestApiException {
     if (destinationBranch == null || destinationBranch.length() == 0) {
       throw new InvalidChangeOperationException("Destination branch cannot be null or empty");
@@ -158,13 +167,20 @@ public class PullRequestCreateChange {
         return destChange.getId();
       }
       insertPatchSet(
-          bu, repo, destChange, pullRequestCommit, destChangeData.notes(), pullRequestMesage);
+          bu,
+          repo,
+          destChange,
+          pullRequestCommit,
+          destChangeData.notes(),
+          pullRequestMesage,
+          groups);
       return destChange.getId();
     }
 
     // Change key not found on destination branch. We can create a new
     // change.
-    return createNewChange(bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic);
+    return createNewChange(
+        bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic, groups);
   }
 
   private static boolean hasSameContent(Repository repo, ObjectId commitId, RevCommit other)
@@ -183,7 +199,8 @@ public class PullRequestCreateChange {
       Change change,
       RevCommit cherryPickCommit,
       ChangeNotes changeNotes,
-      String pullRequestMessage)
+      String pullRequestMessage,
+      List<String> groups)
       throws IOException, UpdateException, RestApiException {
     try (RevWalk revWalk = new RevWalk(git)) {
       PatchSet.Id psId = ChangeUtil.nextPatchSetId(git, change.currentPatchSetId());
@@ -191,6 +208,7 @@ public class PullRequestCreateChange {
       PatchSetInserter patchSetInserter =
           patchSetInserterFactory.create(changeNotes, psId, cherryPickCommit);
       patchSetInserter.setMessage(pullRequestMessage);
+      patchSetInserter.setGroups(groups);
       patchSetInserter.disableValidation();
 
       bu.addOp(change.getId(), patchSetInserter);
@@ -203,7 +221,8 @@ public class PullRequestCreateChange {
       RevCommit pullRequestCommit,
       String refName,
       String pullRequestMessage,
-      String topic)
+      String topic,
+      List<String> groups)
       throws UpdateException, RestApiException, IOException {
     ChangeInserter ins =
         changeInserterFactory.create(
@@ -211,6 +230,7 @@ public class PullRequestCreateChange {
 
     ins.setMessage(pullRequestMessage);
     ins.setTopic(topic);
+    ins.setGroups(groups);
     bu.insertChange(ins);
     bu.execute();
 

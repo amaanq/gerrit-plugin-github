@@ -20,6 +20,7 @@ import com.google.common.util.concurrent.Striped;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.Change.Id;
+import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.entities.Project.NameKey;
 import com.google.gerrit.extensions.restapi.BadRequestException;
@@ -30,6 +31,8 @@ import com.google.gerrit.server.account.externalids.ExternalId;
 import com.google.gerrit.server.account.externalids.ExternalIds;
 import com.google.gerrit.server.config.AuthConfig;
 import com.google.gerrit.server.git.GitRepositoryManager;
+import com.google.gerrit.server.git.GroupCollector;
+import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.gerrit.server.project.InvalidChangeOperationException;
 import com.google.gerrit.server.project.ProjectCache;
 import com.google.gerrit.server.project.ProjectState;
@@ -41,7 +44,10 @@ import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.locks.Lock;
 import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
@@ -61,6 +67,7 @@ import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.transport.RefSpec;
+import org.kohsuke.github.GHIssueState;
 import org.kohsuke.github.GHPullRequest;
 import org.kohsuke.github.GHRepository;
 import org.slf4j.Logger;
@@ -95,10 +102,12 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private final AuthConfig authConfig;
   private final int jobIndex;
   private final ExternalIds externalIds;
+  private final ChangeNotes.Factory changeNotesFactory;
   private PullRequestCreateChange createChange;
   private Optional<Project> project;
   private GitJobStatus status;
   private boolean cancelRequested;
+  private final Set<Integer> importing = new HashSet<>();
   private AccountImporter accountImporter;
 
   @Inject
@@ -111,6 +120,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       ScopedProvider<GitHubLogin> ghLoginProvider,
       ExternalIds externalIds,
       AuthConfig authConfig,
+      ChangeNotes.Factory changeNotesFactory,
       @Assisted("index") int jobIndex,
       @Assisted("organisation") String organisation,
       @Assisted("name") String repoName,
@@ -128,6 +138,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     this.status = new GitJobStatus(jobIndex);
     this.accountImporter = accountImporter;
     this.externalIds = externalIds;
+    this.changeNotesFactory = changeNotesFactory;
   }
 
   private Optional<Project> fetchGerritProject(
@@ -148,7 +159,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       Lock importLock = IMPORT_LOCKS.get(projectName);
       importLock.lockInterruptibly();
       try (Repository gitRepo = repoMgr.openRepository(projectName)) {
-        Id changeId = importPullRequest(pr, gitRepo);
+        Id changeId = importPullRequest(pr, gitRepo).changeId();
         status.update(
             GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Change " + changeId);
       } finally {
@@ -170,15 +181,30 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     }
   }
 
-  /** Where the squashed commit of a pull request goes. */
-  private record SquashBase(String branch, RevCommit parent) {}
+  /** A pull request imported as a change, along with the pull request head it was imported at. */
+  private record ImportedPullRequest(Id changeId, ObjectId head) {}
 
-  private Id importPullRequest(GHPullRequest pr, Repository gitRepo) throws Exception {
+  /**
+   * Where the squashed commit of a pull request goes.
+   *
+   * @param groups the patch set groups of the squashed commit, or empty if the squashed commit
+   *     starts a group of its own.
+   */
+  private record SquashBase(String branch, RevCommit parent, List<String> groups) {}
+
+  private ImportedPullRequest importPullRequest(GHPullRequest pr, Repository gitRepo)
+      throws Exception {
+    if (!importing.add(pr.getNumber())) {
+      throw new InvalidChangeOperationException(
+          "PullRequest #" + pr.getNumber() + " is stacked on top of itself");
+    }
+
     exitWhenCancelled();
     ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
 
     exitWhenCancelled();
-    return addPullRequestToChange(pr, gitRepo, prHeadObjectId);
+    return new ImportedPullRequest(
+        addPullRequestToChange(pr, gitRepo, prHeadObjectId), prHeadObjectId);
   }
 
   private Id addPullRequestToChange(GHPullRequest pr, Repository gitRepo, ObjectId prHeadObjectId)
@@ -209,6 +235,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       squash.setMessage(getCommitMessage(pr));
       ObjectId squashObjectId = inserter.insert(squash);
       inserter.flush();
+      List<String> groups =
+          base.groups().isEmpty() ? GroupCollector.getDefaultGroups(squashObjectId) : base.groups();
 
       status.update(Code.SYNC, "Inserting", "Inserting PullRequest into Gerrit");
       return createChange.addCommitToChange(
@@ -218,13 +246,18 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
           pullRequestOwner,
           walk.parseCommit(squashObjectId),
           getChangeMessage(pr, prHead),
-          String.format(TOPIC_FORMAT, Integer.valueOf(pr.getNumber())));
+          String.format(TOPIC_FORMAT, Integer.valueOf(pr.getNumber())),
+          groups);
     }
   }
 
   private SquashBase findSquashBase(
-      GHPullRequest pr, Repository gitRepo, RevWalk walk, RevCommit prHead)
-      throws IOException, InvalidChangeOperationException {
+      GHPullRequest pr, Repository gitRepo, RevWalk walk, RevCommit prHead) throws Exception {
+    Optional<GHPullRequest> stackedOn = findStackedOnPullRequest(pr);
+    if (stackedOn.isPresent()) {
+      return findStackedSquashBase(stackedOn.get(), gitRepo, walk, prHead);
+    }
+
     String destinationBranch = REFS_HEADS + pr.getBase().getRef();
     Ref destinationRef = gitRepo.exactRef(destinationBranch);
     if (destinationRef == null) {
@@ -237,7 +270,75 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       throw new InvalidChangeOperationException(
           "PullRequest is already merged into " + destinationBranch);
     }
-    return new SquashBase(destinationBranch, walk.parseCommit(mergeBase));
+    return new SquashBase(destinationBranch, walk.parseCommit(mergeBase), List.of());
+  }
+
+  /**
+   * Finds the pull request that a pull request is stacked on, that is, the open pull request of the
+   * same repository whose head branch is the base branch of the pull request.
+   */
+  private Optional<GHPullRequest> findStackedOnPullRequest(GHPullRequest pr)
+      throws IOException, InvalidChangeOperationException {
+    GHRepository ghRepo = getGHRepository();
+    List<GHPullRequest> stackedOn =
+        ghRepo
+            .queryPullRequests()
+            .state(GHIssueState.OPEN)
+            .head(ghRepo.getOwnerName() + ":" + pr.getBase().getRef())
+            .list()
+            .toList()
+            .stream()
+            .filter(
+                candidate ->
+                    candidate.getHead().getRepository() != null
+                        && candidate
+                            .getHead()
+                            .getRepository()
+                            .getFullName()
+                            .equals(ghRepo.getFullName()))
+            .toList();
+    if (stackedOn.size() > 1) {
+      throw new InvalidChangeOperationException(
+          "PullRequest is stacked on "
+              + pr.getBase().getRef()
+              + ", which is the head of several PullRequests");
+    }
+    return stackedOn.stream().findFirst();
+  }
+
+  /**
+   * Finds where a pull request stacked on another one goes: on top of the patch set of the change
+   * of the other pull request that the pull request is based on, in the same relation chain.
+   */
+  private SquashBase findStackedSquashBase(
+      GHPullRequest stackedOn, Repository gitRepo, RevWalk walk, RevCommit prHead)
+      throws Exception {
+    ImportedPullRequest parent = importPullRequest(stackedOn, gitRepo);
+    ChangeNotes parentNotes =
+        changeNotesFactory.createChecked(
+            Project.nameKey(organisation + "/" + repoName), parent.changeId());
+
+    RevCommit mergeBase = findMergeBase(gitRepo, prHead, walk.parseCommit(parent.head()));
+    if (mergeBase.equals(prHead)) {
+      throw new InvalidChangeOperationException(
+          "PullRequest has no changes on top of PullRequest #" + stackedOn.getNumber());
+    }
+
+    // The squashed commit of every patch set of the other pull request has the tree of the
+    // pull request head it was imported at, so the patch set that the pull request is based on is
+    // the latest one that has the tree of the merge base.
+    for (PatchSet patchSet : parentNotes.getPatchSets().descendingMap().values()) {
+      RevCommit commit = walk.parseCommit(patchSet.commitId());
+      if (commit.getTree().equals(mergeBase.getTree())) {
+        return new SquashBase(
+            parentNotes.getChange().getDest().branch(), commit, patchSet.groups());
+      }
+    }
+    throw new InvalidChangeOperationException(
+        "PullRequest is based on a version of PullRequest #"
+            + stackedOn.getNumber()
+            + " that was never imported: rebase it on PullRequest #"
+            + stackedOn.getNumber());
   }
 
   private static RevCommit findMergeBase(Repository gitRepo, RevCommit a, RevCommit b)
