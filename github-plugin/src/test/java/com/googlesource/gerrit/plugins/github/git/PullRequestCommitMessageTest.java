@@ -72,6 +72,35 @@ public class PullRequestCommitMessageTest {
   }
 
   @Test
+  public void removesHtmlComments() {
+    assertThat(
+            format(
+                "Title",
+                """
+                <!-- Describe your change. -->
+                Description
+
+                <!--
+                  Link the issues fixed by your change.
+                -->
+
+                Fixes #1 <!-- inline -->
+                """))
+        .isEqualTo(
+            """
+            Title
+
+            Description
+
+            Fixes #1
+
+            GitHub-Pull-Request: https://github.com/org/repo/pull/1
+            Change-Id: I0123456789abcdef0123456789abcdef01234567
+            """);
+    assertThat(format("Title", "<!-- Describe your change. -->")).isEqualTo(format("Title", null));
+  }
+
+  @Test
   public void listsCommits() {
     assertThat(
             format(

@@ -47,6 +47,7 @@ final class PullRequestCommitMessage {
       ImmutableSet.of("signed-off-by", "co-authored-by");
   private static final Pattern TRAILER = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9-]*): .*$");
   private static final Pattern EMAIL = Pattern.compile("<([^>]*)>");
+  private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
 
   private PullRequestCommitMessage() {}
 
@@ -63,7 +64,7 @@ final class PullRequestCommitMessage {
       String url,
       Change.Key changeKey) {
     StringBuilder message = new StringBuilder(title.strip()).append("\n\n");
-    String body = normalize(Strings.nullToEmpty(description));
+    String body = cleanUpDescription(Strings.nullToEmpty(description));
     if (!body.isEmpty()) {
       message.append(body).append("\n\n");
     }
@@ -169,6 +170,15 @@ final class PullRequestCommitMessage {
       }
     }
     return item.toString();
+  }
+
+  /**
+   * Removes what is not shown on GitHub from the description of a pull request, such as the
+   * comments left by pull request templates.
+   */
+  private static String cleanUpDescription(String description) {
+    return normalize(HTML_COMMENT.matcher(normalize(description)).replaceAll(""))
+        .replaceAll("\n{3,}", "\n\n");
   }
 
   private static String normalize(String text) {
