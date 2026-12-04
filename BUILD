@@ -2,6 +2,21 @@
 # Gerrit source tree, empty when built standalone.
 PLUGIN_PREFIX = package_name() + "/" if package_name() else ""
 
+# Formatters, only available in the standalone build: @format is a dev
+# dependency, see MODULE.bazel.
+STANDALONE_FORMAT_TARGETS = [
+    "format",
+    "format.check",
+] if not package_name() else []
+
+[
+    alias(
+        name = name,
+        actual = "@format//:" + name,
+    )
+    for name in STANDALONE_FORMAT_TARGETS
+]
+
 genrule(
     name = "github",
     srcs = [

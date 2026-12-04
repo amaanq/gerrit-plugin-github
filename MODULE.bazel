@@ -131,3 +131,29 @@ http_archive(
         "https://github.com/GerritCodeReview/plugins_replication/archive/%s.tar.gz" % REPLICATION_COMMIT,
     ],
 )
+
+# We're keeping formatting targets on a separate repository to avoid causing
+# aspect_rules_lint from being pulled in inside in-tree builds which causes
+# errors.
+bazel_dep(name = "aspect_rules_lint", version = "2.9.1", dev_dependency = True)
+bazel_dep(name = "buildifier_prebuilt", version = "8.0.0", dev_dependency = True)
+
+http_jar = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_jar")
+
+http_jar(
+    name = "google_java_format",
+    dev_dependency = True,
+    sha256 = "bfb7f9ead6cd328389bc2da53860443bc0e805dfd08cc889bfdf43b26cb2a6e8",
+    urls = [
+        "https://github.com/google/google-java-format/releases/download/v1.35.0/google-java-format-1.35.0-all-deps.jar",
+    ],
+)
+
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+new_local_repository(
+    name = "format",
+    build_file = "//tools:format/format.BUILD",
+    dev_dependency = True,
+    path = "tools/format",
+)

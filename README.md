@@ -110,6 +110,13 @@ To run the tests:
   bazelisk test //...
 ```
 
+To format the Java and Bazel files:
+
+```
+  bazelisk run //:format
+  bazelisk run //:format.check
+```
+
 The standalone build compiles and tests the plugin against the Gerrit
 version set by `GERRIT_API_VERSION` in `MODULE.bazel`.  To build against
 another Gerrit release, e.g. Gerrit 3.14, change it and update the Bazel
