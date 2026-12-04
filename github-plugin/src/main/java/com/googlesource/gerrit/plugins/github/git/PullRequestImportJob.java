@@ -16,6 +16,7 @@ package com.googlesource.gerrit.plugins.github.git;
 import static com.google.gerrit.entities.RefNames.REFS_HEADS;
 
 import com.google.common.base.Strings;
+import com.google.common.util.concurrent.Striped;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.Change.Id;
@@ -41,6 +42,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.concurrent.locks.Lock;
 import org.eclipse.jgit.api.FetchCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
@@ -77,6 +79,12 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestImportJob.class);
 
   private static final String TOPIC_FORMAT = "GitHub #%d";
+
+  /**
+   * Serializes the imports into the same project, so that concurrent imports of a pull request
+   * cannot both create a change for it.
+   */
+  private static final Striped<Lock> IMPORT_LOCKS = Striped.lock(16);
 
   private final GitHubRepository ghRepository;
   private final GitHubLogin ghLogin;
@@ -136,8 +144,10 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       GHPullRequest pr = fetchGitHubPullRequestInfo();
 
       exitWhenCancelled();
-      try (Repository gitRepo =
-          repoMgr.openRepository(Project.nameKey(organisation + "/" + repoName))) {
+      Project.NameKey projectName = Project.nameKey(organisation + "/" + repoName);
+      Lock importLock = IMPORT_LOCKS.get(projectName);
+      importLock.lockInterruptibly();
+      try (Repository gitRepo = repoMgr.openRepository(projectName)) {
         exitWhenCancelled();
         ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
 
@@ -145,6 +155,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
         Id changeId = addPullRequestToChange(pr, gitRepo, prHeadObjectId);
         status.update(
             GitJobStatus.Code.COMPLETE, "Imported", "PullRequest imported as Change " + changeId);
+      } finally {
+        importLock.unlock();
       }
     } catch (JobCancelledException e) {
       status.update(GitJobStatus.Code.CANCELLED);
