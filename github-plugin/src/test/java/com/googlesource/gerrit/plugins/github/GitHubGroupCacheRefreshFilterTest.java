@@ -15,17 +15,17 @@
 package com.googlesource.gerrit.plugins.github;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.google.common.cache.CacheBuilder;
 import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
-import com.google.gerrit.util.http.testutil.FakeHttpServletRequest;
-import com.google.gerrit.util.http.testutil.FakeHttpServletResponse;
 import com.googlesource.gerrit.plugins.github.filters.GitHubGroupCacheRefreshFilter;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupsCache;
 import com.googlesource.gerrit.plugins.github.groups.OrganizationStructure;
 import javax.servlet.FilterChain;
-import javax.servlet.ServletRequest;
+import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import javax.servlet.http.HttpSession;
 import org.junit.Before;
@@ -35,8 +35,6 @@ public class GitHubGroupCacheRefreshFilterTest {
   private static final FilterChain NOOP_FILTER_CHAIN_TEST = (req, res) -> {};
   private static final String GITHUB_USERNAME_TEST = "somegithubuser";
   private static final OrganizationStructure GITHUB_USER_ORGANIZATION = new OrganizationStructure();
-  private static final String TEST_SERVER = "test-server";
-  private static final int TEST_PORT = 80;
 
   private LoadingCache<String, OrganizationStructure> groupsByUsernameCache;
   private GitHubGroupCacheRefreshFilter filter;
@@ -82,12 +80,10 @@ public class GitHubGroupCacheRefreshFilterTest {
 
   @Test
   public void shouldReloadGroupsUponSuccessfulLogin() throws Exception {
-    FakeHttpServletRequest finalLoginRequest = newFinalLoginRequest();
-    filter.doFilter(finalLoginRequest, newFinalLoginRedirectWithCookie(), NOOP_FILTER_CHAIN_TEST);
+    HttpSession session = new FakeHttpSession();
     filter.doFilter(
-        newHomepageRequest(finalLoginRequest.getSession()),
-        new FakeHttpServletResponse(),
-        NOOP_FILTER_CHAIN_TEST);
+        newFinalLoginRequest(session), newFinalLoginRedirectWithCookie(), NOOP_FILTER_CHAIN_TEST);
+    filter.doFilter(newHomepageRequest(session), newResponse(), NOOP_FILTER_CHAIN_TEST);
 
     assertThat(groupsByUsernameCache.get(GITHUB_USERNAME_TEST)).isEqualTo(GITHUB_USER_ORGANIZATION);
     assertThat(groupsCacheLoader.getLoadCount()).isEqualTo(initialLoadCount + 1);
@@ -95,31 +91,38 @@ public class GitHubGroupCacheRefreshFilterTest {
 
   @Test
   public void shouldNotReloadGroupsOnRegularRequests() throws Exception {
-    FakeHttpServletRequest regularRequest = new FakeHttpServletRequest();
-    filter.doFilter(regularRequest, new FakeHttpServletResponse(), NOOP_FILTER_CHAIN_TEST);
-    filter.doFilter(
-        newHomepageRequest(null), new FakeHttpServletResponse(), NOOP_FILTER_CHAIN_TEST);
+    filter.doFilter(newHomepageRequest(null), newResponse(), NOOP_FILTER_CHAIN_TEST);
+    filter.doFilter(newHomepageRequest(null), newResponse(), NOOP_FILTER_CHAIN_TEST);
 
     assertThat(groupsByUsernameCache.get(GITHUB_USERNAME_TEST)).isEqualTo(GITHUB_USER_ORGANIZATION);
     assertThat(groupsCacheLoader.getLoadCount()).isEqualTo(initialLoadCount);
   }
 
-  private ServletRequest newHomepageRequest(HttpSession session) {
-    return new FakeHttpServletRequest(TEST_SERVER, TEST_PORT, "", "/", null, session);
+  private static HttpServletRequest newHomepageRequest(HttpSession session) {
+    return newRequest("/", null, session);
+  }
+
+  private static HttpServletRequest newFinalLoginRequest(HttpSession session) {
+    return newRequest("/login", "final=true", session);
+  }
+
+  private static HttpServletRequest newRequest(
+      String requestUri, String queryString, HttpSession session) {
+    HttpServletRequest req = mock(HttpServletRequest.class);
+    when(req.getRequestURI()).thenReturn(requestUri);
+    when(req.getQueryString()).thenReturn(queryString);
+    when(req.getSession()).thenReturn(session);
+    when(req.getSession(false)).thenReturn(session);
+    return req;
+  }
+
+  private static HttpServletResponse newResponse() {
+    return mock(HttpServletResponse.class);
   }
 
   private static HttpServletResponse newFinalLoginRedirectWithCookie() {
-    HttpServletResponse res = new FakeHttpServletResponse();
-    res.setHeader("Set-Cookie", "GerritAccount=foo");
+    HttpServletResponse res = newResponse();
+    when(res.getHeader("Set-Cookie")).thenReturn("GerritAccount=foo");
     return res;
-  }
-
-  private static FakeHttpServletRequest newFinalLoginRequest() {
-    FakeHttpServletRequest req =
-        new FakeHttpServletRequest(
-            TEST_SERVER, TEST_PORT, "", "", () -> new FakeHttpSession(), null);
-    req.setQueryString("final=true");
-    req.setPathInfo("/login");
-    return req;
   }
 }

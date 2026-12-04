@@ -38,7 +38,6 @@ junit_tests(
     tags = ["github"],
     deps = PLUGIN_DEPS + PLUGIN_TEST_DEPS + [
         ":github-plugin__plugin",
-        "//javatests/com/google/gerrit/util/http/testutil",
         "//plugins/github/github-oauth:github-oauth-lib",
         "//plugins/replication:replication-api",
         "@commons-io//jar",
