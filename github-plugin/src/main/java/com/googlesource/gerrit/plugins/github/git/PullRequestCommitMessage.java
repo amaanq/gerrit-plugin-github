@@ -49,6 +49,10 @@ final class PullRequestCommitMessage {
   private static final Pattern EMAIL = Pattern.compile("<([^>]*)>");
   private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
 
+  /** The line that "gh stack" adds to the description of the pull requests it creates. */
+  private static final Pattern GH_STACK_FOOTER =
+      Pattern.compile("^<sub>.*https://github\\.com/github/gh-stack.*</sub>$", Pattern.MULTILINE);
+
   private PullRequestCommitMessage() {}
 
   /**
@@ -173,12 +177,14 @@ final class PullRequestCommitMessage {
   }
 
   /**
-   * Removes what is not shown on GitHub from the description of a pull request, such as the
-   * comments left by pull request templates.
+   * Removes what does not belong in a commit message from the description of a pull request: the
+   * comments left by pull request templates, which are not shown on GitHub, and the advertisement
+   * added by "gh stack".
    */
   private static String cleanUpDescription(String description) {
-    return normalize(HTML_COMMENT.matcher(normalize(description)).replaceAll(""))
-        .replaceAll("\n{3,}", "\n\n");
+    String cleanDescription = HTML_COMMENT.matcher(normalize(description)).replaceAll("");
+    cleanDescription = GH_STACK_FOOTER.matcher(cleanDescription).replaceAll("");
+    return normalize(cleanDescription).replaceAll("\n{3,}", "\n\n");
   }
 
   private static String normalize(String text) {

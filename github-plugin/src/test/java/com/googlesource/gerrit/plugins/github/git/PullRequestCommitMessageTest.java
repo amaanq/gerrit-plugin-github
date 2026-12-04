@@ -101,6 +101,16 @@ public class PullRequestCommitMessageTest {
   }
 
   @Test
+  public void removesGhStackFooter() {
+    String footer =
+        "<sub>Stack created with <a href=\"https://github.com/github/gh-stack\">GitHub Stacks"
+            + " CLI</a> • <a href=\"https://gh.io/stacks-feedback\">Give Feedback 💬</a></sub>";
+    assertThat(format("Title", footer)).isEqualTo(format("Title", null));
+    assertThat(format("Title", "Description\r\n\r\n" + footer))
+        .isEqualTo(format("Title", "Description"));
+  }
+
+  @Test
   public void listsCommits() {
     assertThat(
             format(
