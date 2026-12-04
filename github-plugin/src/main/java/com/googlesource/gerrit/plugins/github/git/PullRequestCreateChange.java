@@ -28,6 +28,7 @@ import com.google.gerrit.server.IdentifiedUser.GenericFactory;
 import com.google.gerrit.server.Sequences;
 import com.google.gerrit.server.change.ChangeInserter;
 import com.google.gerrit.server.change.PatchSetInserter;
+import com.google.gerrit.server.change.WorkInProgressOp;
 import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.gerrit.server.project.InvalidChangeOperationException;
 import com.google.gerrit.server.project.NoSuchChangeException;
@@ -59,6 +60,7 @@ public class PullRequestCreateChange {
   private final GenericFactory userFactory;
   private final Provider<InternalChangeQuery> queryProvider;
   private final BatchUpdate.Factory updateFactory;
+  private final WorkInProgressOp.Factory workInProgressOpFactory;
   private final Sequences sequences;
 
   @Inject
@@ -68,12 +70,14 @@ public class PullRequestCreateChange {
       IdentifiedUser.GenericFactory userFactory,
       Provider<InternalChangeQuery> queryProvider,
       BatchUpdate.Factory batchUpdateFactory,
+      WorkInProgressOp.Factory workInProgressOpFactory,
       Sequences sequences) {
     this.changeInserterFactory = changeInserterFactory;
     this.patchSetInserterFactory = patchSetInserterFactory;
     this.userFactory = userFactory;
     this.queryProvider = queryProvider;
     this.updateFactory = batchUpdateFactory;
+    this.workInProgressOpFactory = workInProgressOpFactory;
     this.sequences = sequences;
   }
 
@@ -98,7 +102,8 @@ public class PullRequestCreateChange {
       final RevCommit pullRequestCommit,
       final String pullRequestMessage,
       final String topic,
-      final List<String> groups)
+      final List<String> groups,
+      final boolean workInProgress)
       throws NoSuchChangeException,
           IOException,
           InvalidChangeOperationException,
@@ -116,7 +121,8 @@ public class PullRequestCreateChange {
           pullRequestCommit,
           pullRequestMessage,
           topic,
-          groups);
+          groups,
+          workInProgress);
     }
   }
 
@@ -128,7 +134,8 @@ public class PullRequestCreateChange {
       final RevCommit pullRequestCommit,
       final String pullRequestMesage,
       final String topic,
-      final List<String> groups)
+      final List<String> groups,
+      final boolean workInProgress)
       throws InvalidChangeOperationException, IOException, UpdateException, RestApiException {
     if (destinationBranch == null || destinationBranch.length() == 0) {
       throw new InvalidChangeOperationException("Destination branch cannot be null or empty");
@@ -177,6 +184,14 @@ public class PullRequestCreateChange {
                 + pullRequestSha1
                 + " has the same content as the current patch-set of Change-Id="
                 + destChange.getId());
+        if (destChange.isWorkInProgress() != workInProgress) {
+          bu.addOp(
+              destChange.getId(),
+              workInProgressOpFactory.create(
+                  workInProgress,
+                  new WorkInProgressOp.Input(getWorkInProgressMessage(workInProgress))));
+          bu.execute();
+        }
         return new Result(destChange.getId(), Outcome.UNCHANGED);
       }
       insertPatchSet(
@@ -186,15 +201,29 @@ public class PullRequestCreateChange {
           pullRequestCommit,
           destChangeData.notes(),
           pullRequestMesage,
-          groups);
+          groups,
+          workInProgress);
       return new Result(destChange.getId(), Outcome.UPDATED);
     }
 
     // Change key not found on destination branch. We can create a new
     // change.
     return new Result(
-        createNewChange(bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic, groups),
+        createNewChange(
+            bu,
+            pullRequestCommit,
+            destinationBranch,
+            pullRequestMesage,
+            topic,
+            groups,
+            workInProgress),
         Outcome.CREATED);
+  }
+
+  private static String getWorkInProgressMessage(boolean workInProgress) {
+    return workInProgress
+        ? "GitHub Pull Request converted to draft"
+        : "GitHub Pull Request marked as ready for review";
   }
 
   private static boolean hasSameContent(Repository repo, ObjectId commitId, RevCommit other)
@@ -214,7 +243,8 @@ public class PullRequestCreateChange {
       RevCommit cherryPickCommit,
       ChangeNotes changeNotes,
       String pullRequestMessage,
-      List<String> groups)
+      List<String> groups,
+      boolean workInProgress)
       throws IOException, UpdateException, RestApiException {
     try (RevWalk revWalk = new RevWalk(git)) {
       PatchSet.Id psId = ChangeUtil.nextPatchSetId(git, change.currentPatchSetId());
@@ -223,6 +253,7 @@ public class PullRequestCreateChange {
           patchSetInserterFactory.create(changeNotes, psId, cherryPickCommit);
       patchSetInserter.setMessage(pullRequestMessage);
       patchSetInserter.setGroups(groups);
+      patchSetInserter.setWorkInProgress(workInProgress);
       patchSetInserter.disableValidation();
 
       bu.addOp(change.getId(), patchSetInserter);
@@ -236,7 +267,8 @@ public class PullRequestCreateChange {
       String refName,
       String pullRequestMessage,
       String topic,
-      List<String> groups)
+      List<String> groups,
+      boolean workInProgress)
       throws UpdateException, RestApiException, IOException {
     ChangeInserter ins =
         changeInserterFactory.create(
@@ -245,6 +277,7 @@ public class PullRequestCreateChange {
     ins.setMessage(pullRequestMessage);
     ins.setTopic(topic);
     ins.setGroups(groups);
+    ins.setWorkInProgress(workInProgress);
     bu.insertChange(ins);
     bu.execute();
 

@@ -297,7 +297,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
           walk.parseCommit(squashObjectId),
           getChangeMessage(pr, prHead),
           String.format(TOPIC_FORMAT, Integer.valueOf(pr.getNumber())),
-          groups);
+          groups,
+          pr.isDraft());
     }
   }
 

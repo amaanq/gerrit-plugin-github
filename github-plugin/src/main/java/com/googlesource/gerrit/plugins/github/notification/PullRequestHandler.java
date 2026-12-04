@@ -14,6 +14,7 @@
 
 package com.googlesource.gerrit.plugins.github.notification;
 
+import com.google.common.collect.ImmutableSet;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.Singleton;
@@ -33,6 +34,11 @@ import org.slf4j.LoggerFactory;
 @Singleton
 class PullRequestHandler implements WebhookEventHandler<PullRequest> {
   private static final Logger logger = LoggerFactory.getLogger(PullRequestHandler.class);
+
+  /** The actions on pull requests that their import keeps their changes in sync with. */
+  private static final ImmutableSet<String> IMPORTED_ACTIONS =
+      ImmutableSet.of("opened", "synchronize", "converted_to_draft", "ready_for_review");
+
   private final Provider<PullRequestImporter> prImportProvider;
 
   @Inject
@@ -43,7 +49,7 @@ class PullRequestHandler implements WebhookEventHandler<PullRequest> {
   @Override
   public boolean doAction(PullRequest payload) throws IOException {
     String action = payload.getAction();
-    if (action.equals("opened") || action.equals("synchronize")) {
+    if (IMPORTED_ACTIONS.contains(action)) {
       GHRepository repository = payload.getRepository();
       Integer prNumber = Integer.valueOf(payload.getNumber());
       PullRequestImporter prImporter = prImportProvider.get();
