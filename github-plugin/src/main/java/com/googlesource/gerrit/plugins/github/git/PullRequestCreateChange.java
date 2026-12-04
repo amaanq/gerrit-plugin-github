@@ -77,7 +77,20 @@ public class PullRequestCreateChange {
     this.sequences = sequences;
   }
 
-  public Change.Id addCommitToChange(
+  /** What adding a pull request commit to a change did. */
+  public enum Outcome {
+    /** A new change was created for the commit. */
+    CREATED,
+    /** The commit was added as a new patch set of an existing change. */
+    UPDATED,
+    /** The current patch set of an existing change already has the same content as the commit. */
+    UNCHANGED
+  }
+
+  /** The change a pull request commit was added to, and how. */
+  public record Result(Change.Id changeId, Outcome outcome) {}
+
+  public Result addCommitToChange(
       final Project project,
       final Repository repo,
       final String destinationBranch,
@@ -107,7 +120,7 @@ public class PullRequestCreateChange {
     }
   }
 
-  public Change.Id internalAddCommitToChange(
+  public Result internalAddCommitToChange(
       BatchUpdate bu,
       final Project project,
       final Repository repo,
@@ -164,7 +177,7 @@ public class PullRequestCreateChange {
                 + pullRequestSha1
                 + " has the same content as the current patch-set of Change-Id="
                 + destChange.getId());
-        return destChange.getId();
+        return new Result(destChange.getId(), Outcome.UNCHANGED);
       }
       insertPatchSet(
           bu,
@@ -174,13 +187,14 @@ public class PullRequestCreateChange {
           destChangeData.notes(),
           pullRequestMesage,
           groups);
-      return destChange.getId();
+      return new Result(destChange.getId(), Outcome.UPDATED);
     }
 
     // Change key not found on destination branch. We can create a new
     // change.
-    return createNewChange(
-        bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic, groups);
+    return new Result(
+        createNewChange(bu, pullRequestCommit, destinationBranch, pullRequestMesage, topic, groups),
+        Outcome.CREATED);
   }
 
   private static boolean hasSameContent(Repository repo, ObjectId commitId, RevCommit other)

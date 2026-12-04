@@ -208,11 +208,11 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
 
     exitWhenCancelled();
     return new ImportedPullRequest(
-        addPullRequestToChange(pr, gitRepo, prHeadObjectId), prHeadObjectId);
+        addPullRequestToChange(pr, gitRepo, prHeadObjectId).changeId(), prHeadObjectId);
   }
 
-  private Id addPullRequestToChange(GHPullRequest pr, Repository gitRepo, ObjectId prHeadObjectId)
-      throws Exception {
+  private PullRequestCreateChange.Result addPullRequestToChange(
+      GHPullRequest pr, Repository gitRepo, ObjectId prHeadObjectId) throws Exception {
     Project gerritProject =
         project.orElseThrow(
             () ->
