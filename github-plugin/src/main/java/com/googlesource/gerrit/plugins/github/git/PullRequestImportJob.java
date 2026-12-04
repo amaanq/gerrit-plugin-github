@@ -36,7 +36,10 @@ import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.gerrit.server.project.InvalidChangeOperationException;
 import com.google.gerrit.server.project.ProjectCache;
 import com.google.gerrit.server.project.ProjectState;
+import com.google.gerrit.server.query.change.ChangeData;
+import com.google.gerrit.server.query.change.InternalChangeQuery;
 import com.google.inject.Inject;
+import com.google.inject.Provider;
 import com.google.inject.assistedinject.Assisted;
 import com.googlesource.gerrit.plugins.github.git.GitJobStatus.Code;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
@@ -45,6 +48,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -106,6 +110,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private final ChangeNotes.Factory changeNotesFactory;
   private final GitHubBot gitHubBot;
   private final DynamicItem<UrlFormatter> urlFormatter;
+  private final Provider<InternalChangeQuery> queryProvider;
   private PullRequestCreateChange createChange;
   private Optional<Project> project;
   private GitJobStatus status;
@@ -126,6 +131,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       ChangeNotes.Factory changeNotesFactory,
       GitHubBot gitHubBot,
       DynamicItem<UrlFormatter> urlFormatter,
+      Provider<InternalChangeQuery> queryProvider,
       @Assisted("index") int jobIndex,
       @Assisted("organisation") String organisation,
       @Assisted("name") String repoName,
@@ -146,6 +152,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     this.changeNotesFactory = changeNotesFactory;
     this.gitHubBot = gitHubBot;
     this.urlFormatter = urlFormatter;
+    this.queryProvider = queryProvider;
   }
 
   private Optional<Project> fetchGerritProject(
@@ -319,8 +326,12 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   }
 
   /**
-   * Finds the pull request that a pull request is stacked on, that is, the open pull request of the
-   * same repository whose head branch is the base branch of the pull request.
+   * Finds the pull request that a pull request is stacked on, that is, the pull request of the same
+   * repository whose head branch is the base branch of the pull request.
+   *
+   * <p>The pull request below may already be closed, typically because its change was merged before
+   * the pull request on top. If several pull requests had the base branch as their head branch, the
+   * open one is preferred over the closed ones, and the last one closed over the others.
    */
   private Optional<GHPullRequest> findStackedOnPullRequest(GHPullRequest pr)
       throws IOException, InvalidChangeOperationException {
@@ -328,7 +339,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     List<GHPullRequest> stackedOn =
         ghRepo
             .queryPullRequests()
-            .state(GHIssueState.OPEN)
+            .state(GHIssueState.ALL)
             .head(ghRepo.getOwnerName() + ":" + pr.getBase().getRef())
             .list()
             .toList()
@@ -342,13 +353,20 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
                             .getFullName()
                             .equals(ghRepo.getFullName()))
             .toList();
-    if (stackedOn.size() > 1) {
+    List<GHPullRequest> open =
+        stackedOn.stream().filter(candidate -> candidate.getState() == GHIssueState.OPEN).toList();
+    if (open.size() > 1) {
       throw new InvalidChangeOperationException(
           "PullRequest is stacked on "
               + pr.getBase().getRef()
-              + ", which is the head of several PullRequests");
+              + ", which is the head of several open PullRequests");
     }
-    return stackedOn.stream().findFirst();
+    if (open.size() == 1) {
+      return Optional.of(open.get(0));
+    }
+    return stackedOn.stream()
+        .filter(candidate -> candidate.getClosedAt() != null)
+        .max(Comparator.comparing(GHPullRequest::getClosedAt));
   }
 
   /**
@@ -358,7 +376,10 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private SquashBase findStackedSquashBase(
       GHPullRequest stackedOn, Repository gitRepo, RevWalk walk, RevCommit prHead)
       throws Exception {
-    ImportedPullRequest parent = importPullRequest(stackedOn, gitRepo);
+    ImportedPullRequest parent =
+        stackedOn.getState() == GHIssueState.OPEN
+            ? importPullRequest(stackedOn, gitRepo)
+            : findImportedPullRequest(stackedOn, gitRepo);
     ChangeNotes parentNotes =
         changeNotesFactory.createChecked(
             Project.nameKey(organisation + "/" + repoName), parent.changeId());
@@ -387,6 +408,30 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
             + stackedOn.getNumber()
             + " that was never imported: rebase it on PullRequest #"
             + stackedOn.getNumber());
+  }
+
+  /**
+   * Finds the change that a closed pull request was imported as, preferring a merged change if the
+   * pull request was imported into several branches.
+   */
+  private ImportedPullRequest findImportedPullRequest(GHPullRequest pr, Repository gitRepo)
+      throws Exception {
+    ObjectId prHeadObjectId = fetchGitHubPullRequest(gitRepo, pr);
+    Project.NameKey projectName = Project.nameKey(organisation + "/" + repoName);
+    List<ChangeData> changes =
+        queryProvider.get().byKey(PullRequestChangeKey.of(pr)).stream()
+            .filter(cd -> cd.project().equals(projectName))
+            .toList();
+    ChangeData change =
+        changes.stream()
+            .filter(cd -> cd.change().isMerged())
+            .findFirst()
+            .or(() -> changes.stream().findFirst())
+            .orElseThrow(
+                () ->
+                    new InvalidChangeOperationException(
+                        "PullRequest #" + pr.getNumber() + " is closed and was never imported"));
+    return new ImportedPullRequest(change.getId(), prHeadObjectId);
   }
 
   /** Lists the commits of a pull request, oldest first, leaving out merge commits. */
