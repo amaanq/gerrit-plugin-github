@@ -19,15 +19,9 @@ gerrit_plugin(
     deps = [
         ":replication-api",
         "//plugins/github/github-oauth:github-oauth-lib",
-        "@axis-jaxrpc//jar",
-        "@axis//jar",
-        "@com-sun-mail//jar",
         "@commons-codec//jar",
-        "@commons-discovery//jar",
         "@commons-io//jar",
-        "@eclipse-mylyn-github//jar",
         "@github-api//jar",
-        "@javax-activation//jar",
         "@velocity//jar",
     ],
 )

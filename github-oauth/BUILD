@@ -15,15 +15,11 @@ java_library(
     deps = PLUGIN_DEPS_NEVERLINK + [
         "//lib:servlet-api",
         "@bridge-method-annotation//jar",
-        "@bridge-method-injector//jar",
         "@commons-io//jar",
         "@github-api//jar",
         "@jackson-annotations//jar",
         "@jackson-core//jar",
         "@jackson-databind//jar",
-        "@org-ow2-asm-commons//jar",
-        "@org-ow2-asm-tree//jar",
-        "@org-ow2-asm//jar",
     ],
 )
 
