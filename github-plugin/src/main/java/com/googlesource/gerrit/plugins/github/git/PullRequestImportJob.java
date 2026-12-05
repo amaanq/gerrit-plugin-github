@@ -22,13 +22,6 @@ import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.entities.Project.NameKey;
 import com.google.gerrit.extensions.registration.DynamicItem;
-import com.google.gerrit.extensions.restapi.BadRequestException;
-import com.google.gerrit.extensions.restapi.ResourceConflictException;
-import com.google.gerrit.extensions.restapi.UnprocessableEntityException;
-import com.google.gerrit.server.account.AccountImporter;
-import com.google.gerrit.server.account.externalids.ExternalId;
-import com.google.gerrit.server.account.externalids.ExternalIds;
-import com.google.gerrit.server.config.AuthConfig;
 import com.google.gerrit.server.config.UrlFormatter;
 import com.google.gerrit.server.git.GitRepositoryManager;
 import com.google.gerrit.server.git.GroupCollector;
@@ -59,7 +52,6 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.api.errors.InvalidRemoteException;
 import org.eclipse.jgit.api.errors.TransportException;
-import org.eclipse.jgit.errors.ConfigInvalidException;
 import org.eclipse.jgit.lib.CommitBuilder;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectInserter;
@@ -104,9 +96,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private final String repoName;
   private final int prId;
   private final GitRepositoryManager repoMgr;
-  private final AuthConfig authConfig;
   private final int jobIndex;
-  private final ExternalIds externalIds;
   private final ChangeNotes.Factory changeNotesFactory;
   private final DynamicItem<UrlFormatter> urlFormatter;
   private final Provider<InternalChangeQuery> queryProvider;
@@ -115,18 +105,16 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private GitJobStatus status;
   private boolean cancelRequested;
   private final Set<Integer> importing = new HashSet<>();
-  private AccountImporter accountImporter;
+  private final GitHubAccounts gitHubAccounts;
 
   @Inject
   public PullRequestImportJob(
       GitRepositoryManager repoMgr,
       PullRequestCreateChange createChange,
       ProjectCache projectCache,
-      AccountImporter accountImporter,
+      GitHubAccounts gitHubAccounts,
       GitHubApp gitHubApp,
       @GitHubURL String gitHubUrl,
-      ExternalIds externalIds,
-      AuthConfig authConfig,
       ChangeNotes.Factory changeNotesFactory,
       DynamicItem<UrlFormatter> urlFormatter,
       Provider<InternalChangeQuery> queryProvider,
@@ -134,7 +122,6 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       @Assisted("organisation") String organisation,
       @Assisted("name") String repoName,
       @Assisted int pullRequestId) {
-    this.authConfig = authConfig;
     this.jobIndex = jobIndex;
     this.repoMgr = repoMgr;
     this.gitHubApp = gitHubApp;
@@ -145,8 +132,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     this.createChange = createChange;
     this.project = fetchGerritProject(projectCache, organisation, repoName);
     this.status = new GitJobStatus(jobIndex);
-    this.accountImporter = accountImporter;
-    this.externalIds = externalIds;
+    this.gitHubAccounts = gitHubAccounts;
     this.changeNotesFactory = changeNotesFactory;
     this.urlFormatter = urlFormatter;
     this.queryProvider = queryProvider;
@@ -278,7 +264,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       SquashBase base = findSquashBase(pr, gitRepo, walk, prHead);
 
       GitHubUser gitHubUser = GitHubUser.from(pr.getUser(), prHead.getAuthorIdent());
-      Account.Id pullRequestOwner = getOrRegisterAccount(gitHubUser);
+      Account.Id pullRequestOwner = gitHubAccounts.getOrRegister(gitHubUser);
 
       PersonIdent author =
           new PersonIdent(
@@ -478,39 +464,6 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
             "PullRequest has no common history with the destination branch");
       }
       return mergeBase;
-    }
-  }
-
-  private com.google.gerrit.entities.Account.Id getOrRegisterAccount(GitHubUser author)
-      throws BadRequestException,
-          ResourceConflictException,
-          UnprocessableEntityException,
-          IOException,
-          ConfigInvalidException {
-    return getOrRegisterAccount(author.login, author.name, author.email);
-  }
-
-  private com.google.gerrit.entities.Account.Id getOrRegisterAccount(
-      String login, String name, String email)
-      throws BadRequestException,
-          ResourceConflictException,
-          UnprocessableEntityException,
-          IOException,
-          ConfigInvalidException {
-    Optional<ExternalId> gerritId = externalIdByScheme(ExternalId.SCHEME_GERRIT, login);
-    if (gerritId.isPresent()) {
-      return gerritId.get().accountId();
-    }
-    return accountImporter.importAccount(login, name, email);
-  }
-
-  private Optional<ExternalId> externalIdByScheme(String scheme, String id) {
-    try {
-      return externalIds.get(
-          ExternalId.Key.create(scheme, id, authConfig.isUserNameCaseInsensitive()));
-    } catch (IOException e) {
-      LOG.error("Unable to get external id for " + scheme + ":" + id, e);
-      return Optional.empty();
     }
   }
 
