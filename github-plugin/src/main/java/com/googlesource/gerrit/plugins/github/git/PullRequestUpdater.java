@@ -23,19 +23,12 @@ import com.google.gerrit.extensions.events.ChangeMergedListener;
 import com.google.gerrit.extensions.events.ChangeRestoredListener;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.gerrit.server.config.UrlFormatter;
-import com.google.gerrit.server.git.GitRepositoryManager;
 import com.google.gerrit.server.git.WorkQueue;
-import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.concurrent.Future;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import org.eclipse.jgit.lib.Repository;
-import org.eclipse.jgit.revwalk.RevWalk;
 import org.kohsuke.github.GHIssueState;
 import org.kohsuke.github.GHPullRequest;
 import org.slf4j.Logger;
@@ -53,32 +46,21 @@ public class PullRequestUpdater
     implements ChangeMergedListener, ChangeAbandonedListener, ChangeRestoredListener {
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestUpdater.class);
 
-  private static final Pattern PULL_REQUEST_FOOTER =
-      Pattern.compile(
-          "^" + PullRequestCommitMessage.PULL_REQUEST_FOOTER + ": (\\S+)$", Pattern.MULTILINE);
-  private static final Pattern PULL_REQUEST_NUMBER = Pattern.compile("/pull/(\\d+)$");
-
   /** An update of the pull request of a change. */
   private interface Update {
     void apply(GHPullRequest pr, String changeReference) throws IOException;
   }
 
-  private final GitHubApp gitHubApp;
-  private final GitRepositoryManager repoManager;
-  private final ChangeNotes.Factory changeNotesFactory;
+  private final PullRequestLinks pullRequestLinks;
   private final DynamicItem<UrlFormatter> urlFormatter;
   private final WorkQueue workQueue;
 
   @Inject
   PullRequestUpdater(
-      GitHubApp gitHubApp,
-      GitRepositoryManager repoManager,
-      ChangeNotes.Factory changeNotesFactory,
+      PullRequestLinks pullRequestLinks,
       DynamicItem<UrlFormatter> urlFormatter,
       WorkQueue workQueue) {
-    this.gitHubApp = gitHubApp;
-    this.repoManager = repoManager;
-    this.changeNotesFactory = changeNotesFactory;
+    this.pullRequestLinks = pullRequestLinks;
     this.urlFormatter = urlFormatter;
     this.workQueue = workQueue;
   }
@@ -149,7 +131,7 @@ public class PullRequestUpdater
             .submit(
                 () -> {
                   try {
-                    Optional<GHPullRequest> pr = findPullRequest(project, changeId);
+                    Optional<GHPullRequest> pr = pullRequestLinks.pullRequestOf(project, changeId);
                     if (pr.isPresent()) {
                       update.apply(
                           pr.get(),
@@ -162,39 +144,5 @@ public class PullRequestUpdater
                     LOG.error("Cannot update the pull request of change {}", changeId, e);
                   }
                 });
-  }
-
-  private Optional<GHPullRequest> findPullRequest(Project.NameKey project, Change.Id changeId)
-      throws IOException {
-    ChangeNotes notes = changeNotesFactory.createChecked(project, changeId);
-    String message;
-    try (Repository repo = repoManager.openRepository(project);
-        RevWalk revWalk = new RevWalk(repo)) {
-      message = revWalk.parseCommit(notes.getCurrentPatchSet().commitId()).getFullMessage();
-    }
-
-    String pullRequestUrl = null;
-    Matcher footer = PULL_REQUEST_FOOTER.matcher(message);
-    while (footer.find()) {
-      pullRequestUrl = footer.group(1);
-    }
-    if (pullRequestUrl == null) {
-      return Optional.empty();
-    }
-    Matcher number = PULL_REQUEST_NUMBER.matcher(pullRequestUrl);
-    if (!number.find()) {
-      LOG.warn("Change {} links to {}, which is not a pull request", changeId, pullRequestUrl);
-      return Optional.empty();
-    }
-
-    GHPullRequest pr =
-        gitHubApp.getRepository(project.get()).getPullRequest(Integer.parseInt(number.group(1)));
-    if (!pr.getHtmlUrl().toString().equals(pullRequestUrl)
-        || !PullRequestChangeKey.of(pr).equals(notes.getChange().getKey())) {
-      LOG.warn(
-          "Change {} does not match the pull request it links to, {}", changeId, pullRequestUrl);
-      return Optional.empty();
-    }
-    return Optional.of(pr);
   }
 }
