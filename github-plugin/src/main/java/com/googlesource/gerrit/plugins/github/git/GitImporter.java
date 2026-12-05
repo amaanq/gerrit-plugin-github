@@ -27,7 +27,6 @@ public class GitImporter extends BatchImporter {
 
   private static final Logger log = LoggerFactory.getLogger(GitImporter.class);
   private final ProtectedBranchesCheckStep.Factory protectedBranchesCheckFactory;
-  private final MagicRefCheckStep.Factory magicRefCheckFactory;
   private final QuotaCheckStep.Factory quotaCheckFactory;
   private final GitCloneStep.Factory cloneFactory;
   private final CreateProjectStep.Factory projectFactory;
@@ -39,7 +38,6 @@ public class GitImporter extends BatchImporter {
       GitCloneStep.Factory cloneFactory,
       CreateProjectStep.Factory projectFactory,
       ReplicateProjectStep.Factory replicateFactory,
-      MagicRefCheckStep.Factory magicRefCheckFactory,
       QuotaCheckStep.Factory quotaCheckFactory,
       JobExecutor executor,
       IdentifiedUser user) {
@@ -48,7 +46,6 @@ public class GitImporter extends BatchImporter {
     this.cloneFactory = cloneFactory;
     this.projectFactory = projectFactory;
     this.replicateFactory = replicateFactory;
-    this.magicRefCheckFactory = magicRefCheckFactory;
     this.quotaCheckFactory = quotaCheckFactory;
   }
 
@@ -57,7 +54,6 @@ public class GitImporter extends BatchImporter {
       ProtectedBranchesCheckStep protectedBranchesCheckStep =
           protectedBranchesCheckFactory.create(organisation, repository);
       GitCloneStep cloneStep = cloneFactory.create(organisation, repository);
-      MagicRefCheckStep magicRefCheckStep = magicRefCheckFactory.create(organisation, repository);
       CreateProjectStep projectStep =
           projectFactory.create(organisation, repository, description, user.getUserName().get());
       QuotaCheckStep quotaCheckStep = quotaCheckFactory.create(organisation, repository);
@@ -69,7 +65,6 @@ public class GitImporter extends BatchImporter {
               repository,
               quotaCheckStep,
               protectedBranchesCheckStep,
-              magicRefCheckStep,
               cloneStep,
               projectStep,
               replicateStep);

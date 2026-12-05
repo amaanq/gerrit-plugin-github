@@ -269,23 +269,6 @@ these groups only cover those organizations, provided the App has the
 
 ### Notes
 
-#### Magic refs
-
-Before importing a repository from github, this plugin checks that its git refs
-do not clash with Gerrit magic refs, since importing those refs would prevent
-users from creating change requests.
-
-Attempting to import repositories having refs starting with `refs/for/` or
-`refs/meta` will fail with an error message.
-For example:
-
-```text
-Found 2 ref(s): Please remove or rename the following refs and try again:
-  refs/for/foo, refs/meta/bar
-```
-
-More information on Gerrit magic refs can be found [here](https://gerrit-review.googlesource.com/Documentation/intro-user.html#upload-change)
-
 #### Enforcing Size Quota
 
 When a repository is imported from GitHub, the plugin verifies that its size does not exceed any
