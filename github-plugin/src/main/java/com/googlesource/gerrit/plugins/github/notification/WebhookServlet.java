@@ -17,7 +17,6 @@ package com.googlesource.gerrit.plugins.github.notification;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static javax.servlet.http.HttpServletResponse.SC_FORBIDDEN;
 import static javax.servlet.http.HttpServletResponse.SC_INTERNAL_SERVER_ERROR;
-import static javax.servlet.http.HttpServletResponse.SC_NOT_FOUND;
 import static javax.servlet.http.HttpServletResponse.SC_NO_CONTENT;
 
 import com.google.common.base.Function;
@@ -114,7 +113,7 @@ public class WebhookServlet extends HttpServlet {
       handlerByName.put(name, handler);
       logger.info("Loaded {}", clazz.getName());
     } catch (ClassNotFoundException e) {
-      logger.error("Handler '" + name + "' not found. Skipping", e);
+      logger.info("Ignoring '{}' events, which are not handled", name);
     }
 
     return handler;
@@ -146,7 +145,8 @@ public class WebhookServlet extends HttpServlet {
     WebhookEventHandler<? extends GHEventPayload> handler =
         getWebhookHandler(req.getHeader("X-Github-Event"));
     if (handler == null) {
-      resp.sendError(SC_NOT_FOUND);
+      // GitHub sends some events to every GitHub App, such as installation events.
+      resp.setStatus(SC_NO_CONTENT);
       return;
     }
 
