@@ -28,6 +28,7 @@ import com.google.gerrit.server.git.WorkQueue;
 import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.concurrent.Future;
@@ -62,7 +63,7 @@ public class PullRequestUpdater
     void apply(GHPullRequest pr, String changeReference) throws IOException;
   }
 
-  private final GitHubBot gitHubBot;
+  private final GitHubApp gitHubApp;
   private final GitRepositoryManager repoManager;
   private final ChangeNotes.Factory changeNotesFactory;
   private final DynamicItem<UrlFormatter> urlFormatter;
@@ -70,12 +71,12 @@ public class PullRequestUpdater
 
   @Inject
   PullRequestUpdater(
-      GitHubBot gitHubBot,
+      GitHubApp gitHubApp,
       GitRepositoryManager repoManager,
       ChangeNotes.Factory changeNotesFactory,
       DynamicItem<UrlFormatter> urlFormatter,
       WorkQueue workQueue) {
-    this.gitHubBot = gitHubBot;
+    this.gitHubApp = gitHubApp;
     this.repoManager = repoManager;
     this.changeNotesFactory = changeNotesFactory;
     this.urlFormatter = urlFormatter;
@@ -186,15 +187,14 @@ public class PullRequestUpdater
       return Optional.empty();
     }
 
-    Optional<GHPullRequest> pr =
-        gitHubBot.getPullRequest(project, Integer.parseInt(number.group(1)));
-    if (pr.isPresent()
-        && (!pr.get().getHtmlUrl().toString().equals(pullRequestUrl)
-            || !PullRequestChangeKey.of(pr.get()).equals(notes.getChange().getKey()))) {
+    GHPullRequest pr =
+        gitHubApp.getRepository(project.get()).getPullRequest(Integer.parseInt(number.group(1)));
+    if (!pr.getHtmlUrl().toString().equals(pullRequestUrl)
+        || !PullRequestChangeKey.of(pr).equals(notes.getChange().getKey())) {
       LOG.warn(
           "Change {} does not match the pull request it links to, {}", changeId, pullRequestUrl);
       return Optional.empty();
     }
-    return pr;
+    return Optional.of(pr);
   }
 }

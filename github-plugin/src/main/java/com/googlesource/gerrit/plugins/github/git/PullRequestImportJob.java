@@ -41,9 +41,9 @@ import com.google.gerrit.server.query.change.InternalChangeQuery;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.assistedinject.Assisted;
+import com.googlesource.gerrit.plugins.github.GitHubURL;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.git.GitJobStatus.Code;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import java.io.IOException;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -98,8 +98,8 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
    */
   private static final Striped<Lock> IMPORT_LOCKS = Striped.lock(16);
 
-  private final GitHubRepository ghRepository;
-  private final GitHubLogin ghLogin;
+  private final GitHubApp gitHubApp;
+  private final String gitHubUrl;
   private final String organisation;
   private final String repoName;
   private final int prId;
@@ -108,7 +108,6 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   private final int jobIndex;
   private final ExternalIds externalIds;
   private final ChangeNotes.Factory changeNotesFactory;
-  private final GitHubBot gitHubBot;
   private final DynamicItem<UrlFormatter> urlFormatter;
   private final Provider<InternalChangeQuery> queryProvider;
   private PullRequestCreateChange createChange;
@@ -124,12 +123,11 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       PullRequestCreateChange createChange,
       ProjectCache projectCache,
       AccountImporter accountImporter,
-      GitHubRepository.Factory gitHubRepoFactory,
-      ScopedProvider<GitHubLogin> ghLoginProvider,
+      GitHubApp gitHubApp,
+      @GitHubURL String gitHubUrl,
       ExternalIds externalIds,
       AuthConfig authConfig,
       ChangeNotes.Factory changeNotesFactory,
-      GitHubBot gitHubBot,
       DynamicItem<UrlFormatter> urlFormatter,
       Provider<InternalChangeQuery> queryProvider,
       @Assisted("index") int jobIndex,
@@ -139,18 +137,17 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     this.authConfig = authConfig;
     this.jobIndex = jobIndex;
     this.repoMgr = repoMgr;
-    this.ghLogin = ghLoginProvider.get();
+    this.gitHubApp = gitHubApp;
+    this.gitHubUrl = gitHubUrl;
     this.organisation = organisation;
     this.repoName = repoName;
     this.prId = pullRequestId;
     this.createChange = createChange;
     this.project = fetchGerritProject(projectCache, organisation, repoName);
-    this.ghRepository = gitHubRepoFactory.create(organisation, repoName);
     this.status = new GitJobStatus(jobIndex);
     this.accountImporter = accountImporter;
     this.externalIds = externalIds;
     this.changeNotesFactory = changeNotesFactory;
-    this.gitHubBot = gitHubBot;
     this.urlFormatter = urlFormatter;
     this.queryProvider = queryProvider;
   }
@@ -257,15 +254,10 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       return;
     }
     try {
-      Optional<GHPullRequest> botPr = gitHubBot.getPullRequest(projectName, pr.getNumber());
-      if (botPr.isPresent()) {
-        botPr
-            .get()
-            .comment(
-                "This pull request is reviewed on Gerrit: "
-                    + changeUrl.get()
-                    + "\n\nPushing to this pull request adds new patch sets to the change.");
-      }
+      pr.comment(
+          "This pull request is reviewed on Gerrit: "
+              + changeUrl.get()
+              + "\n\nPushing to this pull request adds new patch sets to the change.");
     } catch (IOException e) {
       LOG.warn("Cannot link pull request {} to change {}", pr.getHtmlUrl(), changeId, e);
     }
@@ -539,10 +531,10 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     String prRef = "refs/pull/" + pr.getNumber() + "/head";
     try (Git git = Git.wrap(gitRepo)) {
       FetchCommand fetch = git.fetch();
-      fetch.setRemote(ghRepository.getCloneUrl());
+      fetch.setRemote(gitHubUrl + "/" + organisation + "/" + repoName + ".git");
       fetch.setRefSpecs(new RefSpec("+" + prRef + ":refs/remotes/origin/pr/" + pr.getNumber()));
       fetch.setProgressMonitor(this);
-      fetch.setCredentialsProvider(ghRepository.getCredentialsProvider());
+      fetch.setCredentialsProvider(gitHubApp.getCredentialsProvider(organisation + "/" + repoName));
       Ref prHead = fetch.call().getAdvertisedRef(prRef);
       if (prHead == null) {
         throw new IOException("GitHub did not advertise " + prRef);
@@ -573,10 +565,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   }
 
   public GHRepository getGHRepository() throws IOException {
-    if (ghLogin.getMyself().getLogin().equals(organisation)) {
-      return ghLogin.getMyself().getRepository(repoName);
-    }
-    return ghLogin.getHub().getOrganization(organisation).getRepository(repoName);
+    return gitHubApp.getRepository(organisation + "/" + repoName);
   }
 
   @Override

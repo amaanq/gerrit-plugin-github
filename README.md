@@ -86,8 +86,8 @@ the pull request again adds a new patch set to the same change.
 Pull requests stacked on top of each other, for example with `gh stack`, are
 imported as a relation chain on the branch the bottom pull request targets.
 
-The plugin keeps pull requests in sync with their changes as the GitHub
-account of the `webhookUser`, which is best a dedicated bot account.  When a
+The plugin keeps pull requests in sync with their changes as its GitHub App,
+through the installation of the App on the owner of the repository.  When a
 pull request is first imported, a comment on the pull request links to its
 change.  When the change is merged, the pull request is closed with a comment
 linking to the merged commit, as GitHub cannot tell that the squashed commit
