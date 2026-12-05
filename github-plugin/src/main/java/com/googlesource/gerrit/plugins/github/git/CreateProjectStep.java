@@ -32,8 +32,8 @@ import com.google.gerrit.server.util.ManualRequestContext;
 import com.google.gerrit.server.util.OneOffRequestContext;
 import com.google.inject.Inject;
 import com.google.inject.assistedinject.Assisted;
-import com.googlesource.gerrit.plugins.github.GitHubConfig;
 import com.googlesource.gerrit.plugins.github.GitHubURL;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import org.eclipse.jgit.lib.ProgressMonitor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +45,7 @@ public class CreateProjectStep extends ImportStep {
   private static final String CODE_REVIEW_LABEL = "Code-Review";
   private static final String VERIFIED_LABEL = "Verified";
   private final OneOffRequestContext context;
+  private final GitHubAppAccount appAccount;
 
   private final String organisation;
   private final String repository;
@@ -56,7 +57,6 @@ public class CreateProjectStep extends ImportStep {
   private String username;
   private ProjectConfig projectConfig;
   private ProjectCache projectCache;
-  private GitHubConfig config;
 
   public interface Factory {
     CreateProjectStep create(
@@ -73,8 +73,8 @@ public class CreateProjectStep extends ImportStep {
       GroupBackend groupBackend,
       ProjectCache projectCache,
       GitHubRepository.Factory ghRepoFactory,
-      GitHubConfig gitHubConfig,
       OneOffRequestContext context,
+      GitHubAppAccount appAccount,
       ProjectConfig.Factory projectConfigFactory,
       @Assisted("organisation") String organisation,
       @Assisted("name") String repository,
@@ -90,8 +90,8 @@ public class CreateProjectStep extends ImportStep {
     this.groupBackend = groupBackend;
     this.projectCache = projectCache;
     this.username = username;
-    this.config = gitHubConfig;
     this.context = context;
+    this.appAccount = appAccount;
     this.projectConfigFactory = projectConfigFactory;
   }
 
@@ -168,7 +168,7 @@ public class CreateProjectStep extends ImportStep {
   @Override
   public void doImport(ProgressMonitor progress) throws Exception {
     MetaDataUpdate md = null;
-    try (ManualRequestContext requestContext = context.openAs(config.importAccountId)) {
+    try (ManualRequestContext requestContext = context.openAs(appAccount.getId())) {
       md = metaDataUpdateFactory.create(getProjectNameKey());
       projectConfig = projectConfigFactory.read(md);
       progress.beginTask("Configure Gerrit project", 2);

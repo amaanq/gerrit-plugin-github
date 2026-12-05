@@ -16,7 +16,6 @@ package com.googlesource.gerrit.plugins.github;
 import com.google.common.base.MoreObjects;
 import com.google.common.collect.HashBasedTable;
 import com.google.common.collect.Table;
-import com.google.gerrit.entities.Account;
 import com.google.gerrit.server.config.AllProjectsName;
 import com.google.gerrit.server.config.GerritServerConfig;
 import com.google.gerrit.server.config.SitePaths;
@@ -42,8 +41,7 @@ public class GitHubConfig extends GitHubOAuthConfig {
   private static final String CONF_PUBLIC_BASE_PROJECT = "publicBaseProject";
   private static final String CONF_PRIVATE_BASE_PROJECT = "privateBaseProject";
   private static final String CONF_WEBHOOK_SECRET = "webhookSecret";
-  private static final String CONF_WEBHOOK_USER = "webhookUser";
-  private static final String CONF_IMPORT_ACCOUNT_ID = "importAccountId";
+  private static final String CONF_APP_ACCOUNT = "appAccount";
   private static final String CONF_APP_ID = "appId";
   private static final String CONF_APP_PRIVATE_KEY = "appPrivateKey";
   private static final String APP_PRIVATE_KEY_DEFAULT = "data/github-plugin/app.pem";
@@ -59,8 +57,7 @@ public class GitHubConfig extends GitHubOAuthConfig {
   public final String publicBaseProject;
   public final String allProjectsName;
   public final String webhookSecret;
-  public final String webhookUser;
-  public final Account.Id importAccountId;
+  public final String appAccount;
   public final long appId;
   public final Path appPrivateKey;
   private final Table<String, String, NextPage> wizardFromTo = HashBasedTable.create();
@@ -104,8 +101,7 @@ public class GitHubConfig extends GitHubOAuthConfig {
     publicBaseProject = config.getString(CONF_SECTION, null, CONF_PUBLIC_BASE_PROJECT);
     allProjectsName = allProjectsNameProvider.get().toString();
     webhookSecret = config.getString(CONF_SECTION, null, CONF_WEBHOOK_SECRET);
-    webhookUser = config.getString(CONF_SECTION, null, CONF_WEBHOOK_USER);
-    importAccountId = Account.id(config.getInt(CONF_SECTION, CONF_IMPORT_ACCOUNT_ID, 1000000));
+    appAccount = config.getString(CONF_SECTION, null, CONF_APP_ACCOUNT);
     appId = config.getLong(CONF_SECTION, null, CONF_APP_ID, 0);
     appPrivateKey =
         site.resolve(

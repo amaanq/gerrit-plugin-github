@@ -14,6 +14,7 @@
 
 package com.googlesource.gerrit.plugins.github.notification;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static javax.servlet.http.HttpServletResponse.SC_FORBIDDEN;
 import static javax.servlet.http.HttpServletResponse.SC_INTERNAL_SERVER_ERROR;
 import static javax.servlet.http.HttpServletResponse.SC_NOT_FOUND;
@@ -24,18 +25,15 @@ import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
 import com.google.common.collect.Lists;
 import com.google.common.io.CharStreams;
+import com.google.gerrit.entities.Account;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.gerrit.httpd.WebSession;
-import com.google.gerrit.server.account.AccountCache;
-import com.google.gerrit.server.account.AccountState;
 import com.google.gson.Gson;
 import com.google.inject.Inject;
 import com.google.inject.Injector;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
-import com.googlesource.gerrit.plugins.github.oauth.UserScopedProvider;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.StringReader;
@@ -46,7 +44,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -72,8 +69,8 @@ public class WebhookServlet extends HttpServlet {
   private static final Logger logger = LoggerFactory.getLogger(WebhookServlet.class);
 
   private static final String PACKAGE_NAME = WebhookServlet.class.getPackage().getName();
-  private static final String SIGNATURE_PREFIX = "sha1=";
-  private static final String HMAC_SHA1_ALGORITHM = "HmacSHA1";
+  private static final String SIGNATURE_PREFIX = "sha256=";
+  private static final String HMAC_ALGORITHM = "HmacSHA256";
 
   private final Gson gson;
 
@@ -82,27 +79,21 @@ public class WebhookServlet extends HttpServlet {
   private final Injector injector;
   private final GitHubConfig config;
 
-  private final UserScopedProvider<GitHubLogin> loginProvider;
-  private final ScopedProvider<GitHubLogin> requestScopedLoginProvider;
   private final DynamicItem<WebSession> session;
-  private final AccountCache accountCache;
+  private final GitHubAppAccount appAccount;
 
   @Inject
   public WebhookServlet(
-      UserScopedProvider<GitHubLogin> loginProvider,
-      ScopedProvider<GitHubLogin> requestScopedLoginProvider,
       GitHubConfig config,
       Gson gson,
       DynamicItem<WebSession> session,
       Injector injector,
-      AccountCache accountCache) {
-    this.loginProvider = loginProvider;
-    this.requestScopedLoginProvider = requestScopedLoginProvider;
+      GitHubAppAccount appAccount) {
     this.injector = injector;
     this.config = config;
     this.gson = gson;
     this.session = session;
-    this.accountCache = accountCache;
+    this.appAccount = appAccount;
   }
 
   private WebhookEventHandler<? extends GHEventPayload> getWebhookHandler(String name) {
@@ -146,8 +137,8 @@ public class WebhookServlet extends HttpServlet {
   @Override
   protected void doPost(HttpServletRequest req, HttpServletResponse resp)
       throws ServletException, IOException {
-    if (Strings.emptyToNull(config.webhookUser) == null) {
-      logger.error("No webhookUser defined: cannot process GitHub events");
+    if (Strings.isNullOrEmpty(config.webhookSecret)) {
+      logger.error("No webhookSecret defined: cannot verify GitHub events");
       resp.sendError(SC_INTERNAL_SERVER_ERROR);
       return;
     }
@@ -161,24 +152,22 @@ public class WebhookServlet extends HttpServlet {
 
     try (BufferedReader reader = req.getReader()) {
       String body = Joiner.on("\n").join(CharStreams.readLines(reader));
-      if (!validateSignature(req.getHeader("X-Hub-Signature"), body, req.getCharacterEncoding())) {
+      if (!validateSignature(
+          req.getHeader("X-Hub-Signature-256"), body, req.getCharacterEncoding())) {
         logger.error("Signature mismatch to the payload");
         resp.sendError(SC_FORBIDDEN);
         return;
       }
 
-      Optional<AccountState> account = accountCache.getByUsername(config.webhookUser);
-      GitHubLogin login = loginProvider.get(config.webhookUser);
-      if (account.isEmpty() || login == null || !login.isLoggedIn()) {
-        logger.error(
-            "Cannot login to github as {}. {}.webhookUser is not correctly configured?",
-            config.webhookUser,
-            GitHubConfig.CONF_SECTION);
-        resp.setStatus(SC_INTERNAL_SERVER_ERROR);
+      Account.Id appAccountId;
+      try {
+        appAccountId = appAccount.getId();
+      } catch (IllegalStateException e) {
+        logger.error("Cannot process GitHub events", e);
+        resp.sendError(SC_INTERNAL_SERVER_ERROR);
         return;
       }
-      session.get().setUserAccountId(account.get().account().id());
-      requestScopedLoginProvider.get(req).login(login.getAccessToken());
+      session.get().setUserAccountId(appAccountId);
 
       if (callHandler(handler, body)) {
         resp.setStatus(SC_NO_CONTENT);
@@ -201,25 +190,19 @@ public class WebhookServlet extends HttpServlet {
   }
 
   /**
-   * validates callback signature sent from github
+   * Validates the signature of a payload sent by GitHub, computed with the webhook secret.
    *
-   * @param signatureHeader signature HTTP request header of a github webhook
-   * @param payload HTTP request body
-   * @return true if webhook secret is not configured or signatureHeader is valid against payload
-   *     and the secret, false if otherwise.
-   * @throws UnsupportedEncodingException
+   * @param signatureHeader the X-Hub-Signature-256 header of the request.
+   * @param body the body of the request.
+   * @return whether the signature matches the payload.
+   * @see <a
+   *     href="https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries">
+   *     Validating webhook deliveries</a>
    */
   private boolean validateSignature(String signatureHeader, String body, String encoding)
       throws UnsupportedEncodingException {
-    byte[] payload = body.getBytes(encoding == null ? "UTF-8" : encoding);
-    if (config.webhookSecret == null || config.webhookSecret.equals("")) {
-      logger.debug(
-          "{}.webhookSecret not configured. Skip signature validation", GitHubConfig.CONF_SECTION);
-      return true;
-    }
-
     if (!StringUtils.startsWith(signatureHeader, SIGNATURE_PREFIX)) {
-      logger.error("Unsupported webhook signature type: {}", signatureHeader);
+      logger.error("Missing or unsupported webhook signature: {}", signatureHeader);
       return false;
     }
     byte[] signature;
@@ -229,29 +212,17 @@ public class WebhookServlet extends HttpServlet {
       logger.error("Invalid signature: {}", signatureHeader);
       return false;
     }
+    byte[] payload = body.getBytes(encoding == null ? "UTF-8" : encoding);
     return MessageDigest.isEqual(signature, getExpectedSignature(payload));
   }
 
-  /**
-   * Calculates the expected signature of the payload
-   *
-   * @param payload payload to calculate a signature for
-   * @return signature of the payload
-   * @see <a href=
-   *     "https://developer.github.com/webhooks/securing/#validating-payloads-from-github">
-   *     Validating payloads from GitHub</a>
-   */
   private byte[] getExpectedSignature(byte[] payload) {
-    SecretKeySpec key = new SecretKeySpec(config.webhookSecret.getBytes(), HMAC_SHA1_ALGORITHM);
-    Mac hmac;
     try {
-      hmac = Mac.getInstance(HMAC_SHA1_ALGORITHM);
-      hmac.init(key);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("Hmac SHA1 must be supported", e);
-    } catch (InvalidKeyException e) {
-      throw new IllegalStateException("Hmac SHA1 must be compatible to Hmac SHA1 Secret Key", e);
+      Mac hmac = Mac.getInstance(HMAC_ALGORITHM);
+      hmac.init(new SecretKeySpec(config.webhookSecret.getBytes(UTF_8), HMAC_ALGORITHM));
+      return hmac.doFinal(payload);
+    } catch (NoSuchAlgorithmException | InvalidKeyException e) {
+      throw new IllegalStateException(HMAC_ALGORITHM + " must be supported", e);
     }
-    return hmac.doFinal(payload);
   }
 }

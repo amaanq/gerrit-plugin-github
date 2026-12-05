@@ -33,6 +33,7 @@ import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.assistedinject.Assisted;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import java.io.File;
 import java.io.IOException;
 import java.util.stream.Stream;
@@ -54,6 +55,7 @@ public class GitCloneStep extends ImportStep {
   private final GitHubConfig config;
   private final GerritApi gerritApi;
   private final OneOffRequestContext context;
+  private final GitHubAppAccount appAccount;
   private final File destinationDirectory;
   private final DynamicSet<ProjectDeletedListener> deletedListeners;
   private final ProjectCache projectCache;
@@ -73,6 +75,7 @@ public class GitCloneStep extends ImportStep {
       GitHubRepository.Factory gitHubRepoFactory,
       GerritApi gerritApi,
       OneOffRequestContext context,
+      GitHubAppAccount appAccount,
       DynamicSet<ProjectDeletedListener> deletedListeners,
       ProjectCache projectCache,
       GitRepositoryManager repoManager,
@@ -87,6 +90,7 @@ public class GitCloneStep extends ImportStep {
 
     this.gerritApi = gerritApi;
     this.context = context;
+    this.appAccount = appAccount;
     this.projectName = organisation + "/" + repository;
     this.destinationDirectory = prepareTargetGitDirectory(config.gitDir.toFile(), this.projectName);
     this.deletedListeners = deletedListeners;
@@ -106,7 +110,7 @@ public class GitCloneStep extends ImportStep {
   }
 
   private void createNewProject() throws GitException {
-    try (ManualRequestContext requestContext = context.openAs(config.importAccountId)) {
+    try (ManualRequestContext requestContext = context.openAs(appAccount.getId())) {
       ProjectInput pi = new ProjectInput();
       pi.name = projectName;
       GitHubRepository ghRepository = getRepository();

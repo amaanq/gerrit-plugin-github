@@ -79,6 +79,14 @@ github.appPrivateKey
     with it, and acts on repositories through the installations of the App.
     Default is `data/github-plugin/app.pem`.
 
+github.appAccount
+:   User name of the Gerrit account that the GitHub App acts as in Gerrit, for example to import
+    pull requests notified by the webhook of the App, and to import repositories.
+
+github.webhookSecret
+:   The webhook secret of the GitHub App, to verify that webhook events are sent by GitHub.
+    Webhook events are rejected if it is not set. Set it in `secure.config`.
+
 github.scopes
 :   The GitHub scopes for allowing access to the user's public or private profile, organisations and 
     repositories. See [GitHub Scopes definition](https://developer.github.com/v3/oauth/#scopes) 

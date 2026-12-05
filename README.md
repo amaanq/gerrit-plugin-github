@@ -229,17 +229,19 @@ Note: Client ID & Client Secret are generated that used in the next step.
 
 ### Receiving Pull Request events to automatically import
 
-* Create a github user account which automatic import operation uses.
-* Register the account to your gerrit site by logging into Gerrit with the
-  account.
-* [Create webhook](https://developer.github.com/webhooks/creating/) on your
-  github repository.
-  * The payload URL should be something like
-    http://*your-gerrit-host.example*/plugins/github-plugin-*version*/webhook.
-  * It is recommended to specify some webhook secret.
+Pull requests are imported as they are opened and updated through the webhook
+of the GitHub App, which is sent by GitHub for every installation of the App.
+
+* In the settings of the GitHub App, activate the webhook, with:
+  * the payload URL
+    `https://your-gerrit-host.example/plugins/github-plugin/webhook`;
+  * a webhook secret, which is required;
+  * the "Pull request" event subscribed to.
+* Create the Gerrit account the App acts as in Gerrit, for example a service
+  user, and give it the permissions to create changes in the imported projects.
 * Edit `etc/gerrit.config` and `etc/secure.config` files in your `$gerrit_site`.
-  * Add the github user account name as `webhookUser` entry in `github` section
-    of `etc/gerrit.config`
+  * Add the user name of the Gerrit account as `appAccount` entry in `github`
+    section of `etc/gerrit.config`.
   * Add the webhook secret as `webhookSecret` entry in `github` section of
     `etc/secure.config`.
 
