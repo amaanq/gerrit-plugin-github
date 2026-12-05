@@ -306,10 +306,9 @@ creates as a service user when it starts.  Another account can be configured as
 
 The plugin provides the groups `github/<organization>` and
 `github/<organization>/<team>`, whose members are the users who belong to the
-organization or team on GitHub, as seen with their own GitHub token.  As user
-tokens of GitHub Apps only see the organizations that the App is installed on,
-these groups only cover those organizations, provided the App has the
-"Members" organization permission.
+organization or team on GitHub, as seen by the GitHub App.  These groups only
+cover the organizations that the App is installed on, provided it has the
+"Members" organization permission, and only users who signed in with GitHub.
 
 ### Notes
 
