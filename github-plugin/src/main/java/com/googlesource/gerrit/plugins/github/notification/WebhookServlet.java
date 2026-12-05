@@ -19,10 +19,9 @@ import static javax.servlet.http.HttpServletResponse.SC_FORBIDDEN;
 import static javax.servlet.http.HttpServletResponse.SC_INTERNAL_SERVER_ERROR;
 import static javax.servlet.http.HttpServletResponse.SC_NO_CONTENT;
 
-import com.google.common.base.Function;
+import com.google.common.base.CaseFormat;
 import com.google.common.base.Joiner;
 import com.google.common.base.Strings;
-import com.google.common.collect.Lists;
 import com.google.common.io.CharStreams;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.extensions.registration.DynamicItem;
@@ -40,8 +39,6 @@ import java.io.UnsupportedEncodingException;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
-import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
@@ -118,18 +115,12 @@ public class WebhookServlet extends HttpServlet {
     return handler;
   }
 
+  /** Returns the name of the class of the handler of an event, such as PullRequestHandler. */
   private String eventClassName(String name) {
-    String[] nameParts = name.split("_");
-    List<String> classNameParts =
-        Lists.transform(
-            Arrays.asList(nameParts),
-            new Function<String, String>() {
-              @Override
-              public String apply(String part) {
-                return Character.toUpperCase(part.charAt(0)) + part.substring(1);
-              }
-            });
-    return PACKAGE_NAME + "." + Joiner.on("").join(classNameParts) + "Handler";
+    return PACKAGE_NAME
+        + "."
+        + CaseFormat.LOWER_UNDERSCORE.to(CaseFormat.UPPER_CAMEL, name)
+        + "Handler";
   }
 
   @Override
