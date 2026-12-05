@@ -68,10 +68,10 @@ public class PullRequestLinks {
   }
 
   /**
-   * Returns the pull request of a change, as found through the GitHub-Pull-Request footer of its
-   * current patch set, if the change is the one the pull request is imported as.
+   * Returns the URL of the pull request that a change links to through the GitHub-Pull-Request
+   * footer of its current patch set, if any.
    */
-  public Optional<GHPullRequest> pullRequestOf(Project.NameKey project, Change.Id changeId)
+  public Optional<String> pullRequestUrlOf(Project.NameKey project, Change.Id changeId)
       throws IOException {
     ChangeNotes notes = changeNotesFactory.createChecked(project, changeId);
     List<String> footers;
@@ -85,7 +85,20 @@ public class PullRequestLinks {
     if (footers.isEmpty()) {
       return Optional.empty();
     }
-    String pullRequestUrl = footers.get(footers.size() - 1).strip();
+    return Optional.of(footers.get(footers.size() - 1).strip());
+  }
+
+  /**
+   * Returns the pull request of a change, as found through the GitHub-Pull-Request footer of its
+   * current patch set, if the change is the one the pull request is imported as.
+   */
+  public Optional<GHPullRequest> pullRequestOf(Project.NameKey project, Change.Id changeId)
+      throws IOException {
+    Optional<String> link = pullRequestUrlOf(project, changeId);
+    if (link.isEmpty()) {
+      return Optional.empty();
+    }
+    String pullRequestUrl = link.get();
     Matcher number = PULL_REQUEST_NUMBER.matcher(pullRequestUrl);
     if (!number.find()) {
       LOG.warn("Change {} links to {}, which is not a pull request", changeId, pullRequestUrl);
@@ -94,8 +107,9 @@ public class PullRequestLinks {
 
     GHPullRequest pr =
         gitHubApp.getRepository(project.get()).getPullRequest(Integer.parseInt(number.group(1)));
+    Change.Key changeKey = changeNotesFactory.createChecked(project, changeId).getChange().getKey();
     if (!pr.getHtmlUrl().toString().equals(pullRequestUrl)
-        || !PullRequestChangeKey.of(pr).equals(notes.getChange().getKey())) {
+        || !PullRequestChangeKey.of(pr).equals(changeKey)) {
       LOG.warn(
           "Change {} does not match the pull request it links to, {}", changeId, pullRequestUrl);
       return Optional.empty();
