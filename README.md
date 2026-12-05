@@ -258,6 +258,15 @@ Pull requests are imported as the Gerrit account `github-app`, which the plugin
 creates as a service user when it starts.  Another account can be configured as
 `appAccount` in the `github` section of `etc/gerrit.config`.
 
+### GitHub groups
+
+The plugin provides the groups `github/<organization>` and
+`github/<organization>/<team>`, whose members are the users who belong to the
+organization or team on GitHub, as seen with their own GitHub token.  As user
+tokens of GitHub Apps only see the organizations that the App is installed on,
+these groups only cover those organizations, provided the App has the
+"Members" organization permission.
+
 ### Notes
 
 #### Magic refs
