@@ -36,6 +36,7 @@ import com.google.gerrit.server.update.context.RefUpdateContext;
 import com.google.gerrit.server.util.time.TimeUtil;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.BotMessages;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.comments.SyncedComments.Kind;
@@ -58,9 +59,6 @@ import org.slf4j.LoggerFactory;
 @Singleton
 public class GitHubCommentEditor {
   private static final Logger LOG = LoggerFactory.getLogger(GitHubCommentEditor.class);
-
-  @VisibleForTesting static final String EDITED = "*(edited on GitHub)*";
-  @VisibleForTesting static final String DELETED = "*(deleted on GitHub)*";
 
   private final GitHubApp gitHubApp;
   private final PullRequestLinks pullRequestLinks;
@@ -283,8 +281,9 @@ public class GitHubCommentEditor {
     if (Strings.isNullOrEmpty(oldBody)) {
       return Optional.empty();
     }
-    String replacement = newBody == null ? DELETED : newBody + "\n\n" + EDITED;
-    for (String old : new String[] {oldBody + "\n\n" + EDITED, oldBody}) {
+    String replacement =
+        newBody == null ? BotMessages.GITHUB_DELETED : newBody + "\n\n" + BotMessages.GITHUB_EDITED;
+    for (String old : new String[] {oldBody + "\n\n" + BotMessages.GITHUB_EDITED, oldBody}) {
       int start = indexOfLines(text, old);
       if (start >= 0) {
         return Optional.of(

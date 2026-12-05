@@ -42,6 +42,7 @@ import com.google.gerrit.server.util.ManualRequestContext;
 import com.google.gerrit.server.util.OneOffRequestContext;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.BotMessages;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
@@ -84,9 +85,15 @@ public class GitHubCommentImporter {
 
   /** Who posts the comments of a GitHub user on a change. */
   private record Poster(Account.Id account, @Nullable String mention) {
-    /** Returns the text of a comment, mentioning its author if it is posted on their behalf. */
-    String text(String verb, String text) {
-      return mention == null ? text : "@" + mention + " " + verb + " on GitHub:\n\n" + text;
+    /**
+     * Returns the text of a comment or a review, mentioning its author if it is posted on their
+     * behalf.
+     *
+     * @param template the template of the text posted on behalf of the author, such as {@link
+     *     BotMessages#GITHUB_COMMENT_ON_BEHALF}.
+     */
+    String text(String template, String text) {
+      return mention == null ? text : String.format(template, mention, text);
     }
   }
 
@@ -152,7 +159,7 @@ public class GitHubCommentImporter {
 
     Poster poster = posterOf(project, change.get(), login);
     ReviewInput review = new ReviewInput();
-    review.message = poster.text("commented", body);
+    review.message = poster.text(BotMessages.GITHUB_COMMENT_ON_BEHALF, body);
     review.tag = SyncedComments.gerritTag(Kind.ISSUE_COMMENT, commentId);
     try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
       gerritApi.changes().id(project.get(), change.get().get()).current().review(review);
@@ -217,9 +224,9 @@ public class GitHubCommentImporter {
     if (vote.isPresent()) {
       review.label(CODE_REVIEW, vote.get());
     } else if (state == GHPullRequestReviewState.APPROVED) {
-      message.add("Approved on GitHub.");
+      message.add(BotMessages.GITHUB_APPROVED);
     } else if (state == GHPullRequestReviewState.CHANGES_REQUESTED) {
-      message.add("Requested changes on GitHub.");
+      message.add(BotMessages.GITHUB_CHANGES_REQUESTED);
     }
     if (!Strings.isNullOrEmpty(body)) {
       message.add(body);
@@ -245,10 +252,16 @@ public class GitHubCommentImporter {
           place = placeOnFile(comment, notes.getCurrentPatchSet(), currentFiles);
         }
         if (place.isEmpty()) {
-          message.add("On " + comment.getPath() + ":\n\n" + quote(comment) + comment.getBody());
+          message.add(
+              String.format(
+                  BotMessages.GITHUB_COMMENT_ON_FILE,
+                  comment.getPath(),
+                  quote(comment),
+                  comment.getBody()));
           continue;
         }
-        place.get().draft().message = poster.text("commented", place.get().draft().message);
+        place.get().draft().message =
+            poster.text(BotMessages.GITHUB_COMMENT_ON_BEHALF, place.get().draft().message);
         placed.put(comment, place.get());
       }
     }
@@ -257,7 +270,8 @@ public class GitHubCommentImporter {
       return;
     }
     if (!message.isEmpty()) {
-      review.message = poster.text("reviewed", String.join("\n\n", message));
+      review.message =
+          poster.text(BotMessages.GITHUB_REVIEW_ON_BEHALF, String.join("\n\n", message));
     }
 
     List<Draft> drafts = new ArrayList<>();
@@ -346,7 +360,10 @@ public class GitHubCommentImporter {
       reply.line = latest.get().line;
       reply.range = latest.get().range;
       reply.unresolved = !resolved;
-      reply.message = poster.text("commented", resolved ? "Resolved." : "Unresolved.");
+      reply.message =
+          poster.text(
+              BotMessages.GITHUB_COMMENT_ON_BEHALF,
+              resolved ? BotMessages.GITHUB_THREAD_RESOLVED : BotMessages.GITHUB_THREAD_UNRESOLVED);
       ReviewInput review = new ReviewInput();
       review.tag = SyncedComments.GERRIT_TAG;
       review.comments = Map.of(latest.get().path, List.of(reply));
@@ -458,7 +475,10 @@ public class GitHubCommentImporter {
     List<String> hunk = Splitter.on('\n').splitToList(comment.getDiffHunk());
     StringBuilder quote =
         new StringBuilder(
-            count == 1 ? "Line " + line + ":\n" : "Lines " + startLine + "-" + line + ":\n");
+            (count == 1
+                    ? String.format(BotMessages.GITHUB_QUOTED_LINE, line)
+                    : String.format(BotMessages.GITHUB_QUOTED_LINES, startLine, line))
+                + "\n");
     for (String hunkLine : Iterables.skip(hunk, Math.max(0, hunk.size() - count))) {
       quote.append("> ").append(hunkLine.isEmpty() ? "" : hunkLine.substring(1)).append('\n');
     }

@@ -34,6 +34,7 @@ import com.google.gerrit.server.query.change.InternalChangeQuery;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.assistedinject.Assisted;
+import com.googlesource.gerrit.plugins.github.BotMessages;
 import com.googlesource.gerrit.plugins.github.GitHubURL;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.git.GitJobStatus.Code;
@@ -194,7 +195,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
     }
     List<Id> changeIds =
         createChange.abandonChanges(
-            projectName, PullRequestChangeKey.of(pr), "GitHub Pull Request closed");
+            projectName, PullRequestChangeKey.of(pr), BotMessages.CHANGE_PULL_REQUEST_CLOSED);
     status.update(
         GitJobStatus.Code.COMPLETE, "Closed", "PullRequest closed: abandoned Changes " + changeIds);
   }
@@ -240,10 +241,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       return;
     }
     try {
-      pr.comment(
-          "This pull request is reviewed on Gerrit: "
-              + changeUrl.get()
-              + "\n\nPushing to this pull request adds new patch sets to the change.");
+      pr.comment(String.format(BotMessages.PULL_REQUEST_IMPORTED, changeUrl.get()));
     } catch (IOException e) {
       LOG.warn("Cannot link pull request {} to change {}", pr.getHtmlUrl(), changeId, e);
     }
@@ -468,7 +466,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
   }
 
   private String getChangeMessage(GHPullRequest pr, RevCommit prHead) {
-    return "Imported GitHub Pull Request " + pr.getHtmlUrl() + " at " + prHead.name();
+    return String.format(BotMessages.CHANGE_IMPORTED, pr.getHtmlUrl(), prHead.name());
   }
 
   private void exitWhenCancelled() throws JobCancelledException {

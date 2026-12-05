@@ -43,6 +43,7 @@ import com.google.gerrit.server.util.ManualRequestContext;
 import com.google.gerrit.server.util.OneOffRequestContext;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
+import com.googlesource.gerrit.plugins.github.BotMessages;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -240,8 +241,8 @@ public class PullRequestCreateChange {
 
   private static String getWorkInProgressMessage(boolean workInProgress) {
     return workInProgress
-        ? "GitHub Pull Request converted to draft"
-        : "GitHub Pull Request marked as ready for review";
+        ? BotMessages.CHANGE_PULL_REQUEST_DRAFT
+        : BotMessages.CHANGE_PULL_REQUEST_READY;
   }
 
   /**
@@ -270,7 +271,7 @@ public class PullRequestCreateChange {
   private void restoreChange(Project.NameKey project, Change change) throws RestApiException {
     try (ManualRequestContext ctx = requestContext.openAs(change.getOwner())) {
       RestoreInput input = new RestoreInput();
-      input.message = "GitHub Pull Request reopened";
+      input.message = BotMessages.CHANGE_PULL_REQUEST_REOPENED;
       gApi.changes().id(project.get(), change.getId().get()).restore(input);
     }
   }

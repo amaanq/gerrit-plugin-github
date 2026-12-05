@@ -26,6 +26,7 @@ import com.google.gerrit.server.config.UrlFormatter;
 import com.google.gerrit.server.git.WorkQueue;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.BotMessages;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.concurrent.Future;
@@ -77,13 +78,8 @@ public class PullRequestUpdater
           }
           pr.close();
           pr.comment(
-              "This pull request was merged into `"
-                  + change.branch
-                  + "` as "
-                  + newRevision
-                  + " through "
-                  + changeReference
-                  + ".");
+              String.format(
+                  BotMessages.PULL_REQUEST_MERGED, change.branch, newRevision, changeReference));
         });
   }
 
@@ -98,9 +94,10 @@ public class PullRequestUpdater
           }
           pr.close();
           pr.comment(
-              "This pull request was closed as its change was abandoned: "
-                  + changeReference
-                  + (reason.isEmpty() ? "" : "\n\n" + reason));
+              reason.isEmpty()
+                  ? String.format(BotMessages.PULL_REQUEST_ABANDONED, changeReference)
+                  : String.format(
+                      BotMessages.PULL_REQUEST_ABANDONED_WITH_REASON, changeReference, reason));
         });
   }
 
@@ -113,8 +110,7 @@ public class PullRequestUpdater
             return;
           }
           pr.reopen();
-          pr.comment(
-              "This pull request was reopened as its change was restored: " + changeReference);
+          pr.comment(String.format(BotMessages.PULL_REQUEST_RESTORED, changeReference));
         });
   }
 

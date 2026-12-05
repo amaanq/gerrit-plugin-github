@@ -41,6 +41,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.BotMessages;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi.GitHubApiException;
@@ -280,18 +281,17 @@ public class GerritCommentExporter implements CommentAddedListener {
           repository,
           number,
           previousVoteReview.get(),
-          authorReference
-              + (vote.get() == 0 ? " removed their vote" : " changed their vote")
-              + " on [Gerrit]("
-              + changeUrl
-              + ").");
+          String.format(
+              vote.get() == 0 ? BotMessages.GERRIT_VOTE_REMOVED : BotMessages.GERRIT_VOTE_CHANGED,
+              authorReference,
+              changeUrl));
     }
     String event =
         vote.map(v -> v > 0 ? "APPROVE" : v < 0 ? "REQUEST_CHANGES" : null).orElse("COMMENT");
 
     Map<String, Long> newLinks = new HashMap<>();
     Optional<Long> voteReview = Optional.empty();
-    String header = authorReference + " commented on [Gerrit](" + changeUrl + "):";
+    String header = String.format(BotMessages.GERRIT_REVIEW, authorReference, changeUrl);
     String messageId = message.getKey().uuid();
     if (!reviewComments.isEmpty() || !event.equals("COMMENT")) {
       JsonObject review = new JsonObject();
@@ -346,7 +346,7 @@ public class GerritCommentExporter implements CommentAddedListener {
       comment.addProperty(
           "body",
           SyncedComments.markFromGerrit(
-              authorReference + " replied on [Gerrit](" + changeUrl + "):\n\n" + reply.message,
+              String.format(BotMessages.GERRIT_REPLY, authorReference, changeUrl, reply.message),
               reply.key.uuid));
       long id =
           api.request(
@@ -541,7 +541,7 @@ public class GerritCommentExporter implements CommentAddedListener {
       Matcher header = PATCH_SET_HEADER.matcher(paragraph);
       if (i == 0 && header.matches()) {
         if (!header.group(1).isBlank()) {
-          text.add("**" + header.group(1).strip() + "**");
+          text.add(String.format(BotMessages.GERRIT_VOTES, header.group(1).strip()));
         }
       } else if (!paragraph.isEmpty() && !COMMENT_COUNT.matcher(paragraph).matches()) {
         text.add(paragraph);
@@ -596,20 +596,29 @@ public class GerritCommentExporter implements CommentAddedListener {
   /** Returns the text of a comment that cannot be on its lines on GitHub, quoting them. */
   private static String quoted(
       Repository repo, RevWalk walk, PatchSet patchSet, HumanComment comment) throws IOException {
-    StringBuilder text = new StringBuilder("On ");
     boolean magic = Patch.isMagic(comment.key.filename);
-    text.append(
+    String location =
         Patch.COMMIT_MSG.equals(comment.key.filename)
-            ? "the commit message"
-            : "`" + comment.key.filename + "`");
+            ? BotMessages.GERRIT_LOCATION_COMMIT_MESSAGE
+            : String.format(BotMessages.GERRIT_LOCATION_FILE, comment.key.filename);
+    int first = 0;
+    int last = 0;
     if (comment.lineNbr > 0) {
-      int first = comment.range != null ? comment.range.startLine : comment.lineNbr;
-      int last = Math.max(first, lastLineOf(comment));
-      text.append(first == last ? " line " + last : " lines " + first + "-" + last);
+      first = comment.range != null ? comment.range.startLine : comment.lineNbr;
+      last = Math.max(first, lastLineOf(comment));
+      location =
+          first == last
+              ? String.format(BotMessages.GERRIT_LOCATION_LINE, location, last)
+              : String.format(BotMessages.GERRIT_LOCATION_LINES, location, first, last);
       if (comment.side == 0) {
-        text.append(" of the base");
+        location = String.format(BotMessages.GERRIT_LOCATION_BASE, location);
       }
-      text.append(" of patch set ").append(comment.key.patchSetId).append(":\n\n");
+    }
+    StringBuilder text =
+        new StringBuilder(
+                String.format(BotMessages.GERRIT_LOCATION, location, comment.key.patchSetId))
+            .append("\n\n");
+    if (comment.lineNbr > 0) {
       if (!magic && patchSet != null) {
         List<String> lines = linesOf(repo, walk, patchSet, comment, first, last);
         for (String line : lines) {
@@ -619,8 +628,6 @@ public class GerritCommentExporter implements CommentAddedListener {
           text.append('\n');
         }
       }
-    } else {
-      text.append(" of patch set ").append(comment.key.patchSetId).append(":\n\n");
     }
     return text.append(comment.message).toString();
   }
@@ -689,13 +696,11 @@ public class GerritCommentExporter implements CommentAddedListener {
     if (login.isPresent()) {
       return "@" + login.get();
     }
-    return "**"
-        + accountCache
-            .get(account)
-            .map(AccountState::account)
-            .map(a -> a.fullName() != null ? a.fullName() : "Account " + account)
-            .orElse("Account " + account)
-        + "**";
+    Optional<String> name =
+        accountCache.get(account).map(AccountState::account).map(a -> a.fullName());
+    return name.isPresent()
+        ? String.format(BotMessages.GERRIT_REVIEWER_NAME, name.get())
+        : String.format(BotMessages.GERRIT_REVIEWER_ACCOUNT, account);
   }
 
   private static String pullPath(String repository, int number) {
