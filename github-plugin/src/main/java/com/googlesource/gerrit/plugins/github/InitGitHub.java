@@ -46,9 +46,12 @@ import org.eclipse.jgit.storage.file.FileBasedConfig;
 public class InitGitHub implements InitStep {
   private static final String GITHUB_URL = "https://github.com";
   private static final String GITHUB_API_URL = "https://api.github.com";
-  private static final String GITHUB_REGISTER_APPLICATION_PATH = "/settings/applications/new";
+  private static final String GITHUB_REGISTER_APP_PATH = "/settings/apps/new";
   private static final String GERRIT_OAUTH_CALLBACK_PATH = "oauth";
+  private static final String APP_PRIVATE_KEY_FILE = "app.pem";
 
+  private final String pluginName;
+  private final Path sitePath;
   private final Path pluginData;
   private final ConsoleUI ui;
   private final Section auth;
@@ -65,6 +68,8 @@ public class InitGitHub implements InitStep {
       final ConsoleUI ui,
       final Section.Factory sections,
       InitFlags flags) {
+    this.pluginName = pluginName;
+    this.sitePath = site.site_path;
     this.pluginData = site.data_dir.resolve(pluginName);
     this.ui = ui;
     this.sections = sections;
@@ -86,18 +91,42 @@ public class InitGitHub implements InitStep {
             + " if you run Gerrit behind a firewall.\n");
 
     String gerritUrl = getAssumedCanonicalWebUrl();
-    ui.header("GitHub OAuth registration and credentials");
+    Path defaultPrivateKey = pluginData.resolve(APP_PRIVATE_KEY_FILE);
+    ui.header("GitHub App registration and credentials");
     ui.message(
-        "Register Gerrit as GitHub application on:\n" + "%s%s\n\n",
-        github.get("url"), GITHUB_REGISTER_APPLICATION_PATH);
+        "Register Gerrit as a GitHub App on:\n%s%s\n"
+            + "or on the settings of the organization that is to own it.\n\n",
+        github.get("url"), GITHUB_REGISTER_APP_PATH);
     ui.message("Settings (assumed Gerrit URL: %s)\n", gerritUrl);
-    ui.message("* Application name: Gerrit Code Review\n");
+    ui.message("* GitHub App name: Gerrit Code Review\n");
     ui.message("* Homepage URL: %s\n", gerritUrl);
-    ui.message("* Authorization callback URL: %s%s\n\n", gerritUrl, GERRIT_OAUTH_CALLBACK_PATH);
-    ui.message("After registration is complete, enter the generated OAuth credentials:\n");
+    ui.message("* Callback URL: %s%s\n", gerritUrl, GERRIT_OAUTH_CALLBACK_PATH);
+    ui.message("* Expire user authorization tokens: checked\n");
+    ui.message("* Webhook URL: %splugins/%s/webhook\n", gerritUrl, pluginName);
+    ui.message("* Webhook secret: a random secret, to be entered below\n");
+    ui.message(
+        "* Repository permissions: Contents, Pull requests and Workflows (Read and write)\n");
+    ui.message("* Organization permissions: Members (Read-only)\n");
+    ui.message("* Account permissions: Email addresses (Read-only)\n");
+    ui.message("* Subscribe to events: Pull request\n\n");
+    ui.message(
+        "Then generate a private key for the App, copy it to %s, readable only by Gerrit, and"
+            + " install the App on the repositories to import.\n\n",
+        defaultPrivateKey);
 
-    github.string("GitHub Client ID", "clientId", null);
-    github.passwordForKey("GitHub Client Secret", "clientSecret");
+    github.string("GitHub App ID", "appId", null);
+    github.string("GitHub App Client ID", "clientId", null);
+    github.passwordForKey("GitHub App Client Secret", "clientSecret");
+    github.passwordForKey("GitHub App Webhook Secret", "webhookSecret");
+    String privateKey =
+        github.string(
+            "GitHub App private key file",
+            "appPrivateKey",
+            sitePath.relativize(defaultPrivateKey).toString());
+    if (!sitePath.resolve(privateKey).toFile().isFile()) {
+      ui.message("NOTE: Copy the private key of the App to %s\n", sitePath.resolve(privateKey));
+    }
+    github.string("Gerrit account of the GitHub App", "appAccount", "github-app");
 
     AuthType authType =
         auth.select(
