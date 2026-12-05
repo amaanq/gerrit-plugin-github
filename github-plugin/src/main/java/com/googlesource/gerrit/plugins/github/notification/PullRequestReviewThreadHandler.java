@@ -31,12 +31,7 @@ class PullRequestReviewThreadHandler
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestReviewThreadHandler.class);
 
   /** The parts of the payload of the event that are used, which github-api does not support. */
-  static class Payload {
-    static class User {
-      String login;
-      String type;
-    }
-
+  static class Payload extends JsonPayload {
     static class Comment {
       long id;
     }
@@ -45,19 +40,8 @@ class PullRequestReviewThreadHandler
       List<Comment> comments;
     }
 
-    static class PullRequest {
-      int number;
-    }
-
-    static class Repository {
-      String fullName;
-    }
-
-    String action;
     Thread thread;
     PullRequest pullRequest;
-    Repository repository;
-    User sender;
   }
 
   private final GitHubApp gitHubApp;

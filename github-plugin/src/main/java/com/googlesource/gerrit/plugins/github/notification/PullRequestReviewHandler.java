@@ -19,9 +19,8 @@ import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.comments.GitHubCommentImporter;
 import com.googlesource.gerrit.plugins.github.comments.SyncedComments;
 import java.io.IOException;
-import org.kohsuke.github.GHEventPayload.PullRequestReview;
-import org.kohsuke.github.GHPullRequestReview;
-import org.kohsuke.github.GHUser;
+import java.util.Locale;
+import org.kohsuke.github.GHPullRequestReviewState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -30,8 +29,25 @@ import org.slf4j.LoggerFactory;
  * comments are submitted as, which are imported into the changes of the pull requests with their
  * comments.
  */
-class PullRequestReviewHandler implements WebhookEventHandler<PullRequestReview> {
+class PullRequestReviewHandler implements WebhookEventHandler<PullRequestReviewHandler.Payload> {
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestReviewHandler.class);
+
+  /**
+   * The parts of the payload of the event that are used, which github-api does not support all of,
+   * such as the changes of edits.
+   */
+  static class Payload extends JsonPayload {
+    static class Review {
+      long id;
+      String state;
+      String body;
+      User user;
+    }
+
+    Review review;
+    PullRequest pullRequest;
+    Changes changes;
+  }
 
   private final GitHubApp gitHubApp;
   private final GitHubCommentImporter importer;
@@ -43,40 +59,38 @@ class PullRequestReviewHandler implements WebhookEventHandler<PullRequestReview>
   }
 
   @Override
-  public boolean doAction(PullRequestReview payload) throws IOException {
-    if (!"submitted".equals(payload.getAction())) {
+  public boolean doAction(Payload payload) throws IOException {
+    if (!"submitted".equals(payload.action)) {
       return true;
     }
-    GHPullRequestReview review = payload.getReview();
-    // The review only has the login of its author, and fetches the rest from GitHub, which the
-    // offline payload cannot: the author is the sender of the event.
-    GHUser author = payload.getSender();
-    if (gitHubApp.isApp(author) || SyncedComments.isFromGerrit(review.getBody())) {
+    Payload.Review review = payload.review;
+    if (gitHubApp.isApp(review.user.login, review.user.type)
+        || SyncedComments.isFromGerrit(review.body)) {
       return true;
     }
 
     try {
       importer.importReview(
-          payload.getRepository().getFullName(),
-          payload.getPullRequest().getNumber(),
-          author.getLogin(),
-          review.getId(),
-          review.getState(),
-          review.getBody());
+          payload.repository.fullName,
+          payload.pullRequest.number,
+          review.user.login,
+          review.id,
+          GHPullRequestReviewState.valueOf(review.state.toUpperCase(Locale.ROOT)),
+          review.body);
       return true;
     } catch (Exception e) {
       LOG.error(
           "Cannot import review {} of pull request {} of {}",
-          review.getId(),
-          payload.getPullRequest().getNumber(),
-          payload.getRepository().getFullName(),
+          review.id,
+          payload.pullRequest.number,
+          payload.repository.fullName,
           e);
       return false;
     }
   }
 
   @Override
-  public Class<PullRequestReview> getPayloadType() {
-    return PullRequestReview.class;
+  public Class<Payload> getPayloadType() {
+    return Payload.class;
   }
 }
