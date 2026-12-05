@@ -16,6 +16,7 @@ package com.googlesource.gerrit.plugins.github.notification;
 
 import com.google.inject.Inject;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
+import com.googlesource.gerrit.plugins.github.comments.GitHubCommentEditor;
 import com.googlesource.gerrit.plugins.github.comments.GitHubCommentImporter;
 import com.googlesource.gerrit.plugins.github.comments.SyncedComments;
 import java.io.IOException;
@@ -34,16 +35,19 @@ class IssueCommentHandler implements WebhookEventHandler<IssueComment> {
 
   private final GitHubApp gitHubApp;
   private final GitHubCommentImporter importer;
+  private final GitHubCommentEditor editor;
 
   @Inject
-  IssueCommentHandler(GitHubApp gitHubApp, GitHubCommentImporter importer) {
+  IssueCommentHandler(
+      GitHubApp gitHubApp, GitHubCommentImporter importer, GitHubCommentEditor editor) {
     this.gitHubApp = gitHubApp;
     this.importer = importer;
+    this.editor = editor;
   }
 
   @Override
   public boolean doAction(IssueComment payload) throws IOException {
-    if (!"created".equals(payload.getAction()) || !payload.getIssue().isPullRequest()) {
+    if (!payload.getIssue().isPullRequest()) {
       return true;
     }
     GHIssueComment comment = payload.getComment();
@@ -52,17 +56,33 @@ class IssueCommentHandler implements WebhookEventHandler<IssueComment> {
       return true;
     }
 
+    String repository = payload.getRepository().getFullName();
+    int number = payload.getIssue().getNumber();
     try {
-      importer.importConversationComment(
-          payload.getRepository().getFullName(),
-          payload.getIssue().getNumber(),
-          author.getLogin(),
-          comment.getId(),
-          comment.getBody());
+      switch (payload.getAction()) {
+        case "created" ->
+            importer.importConversationComment(
+                repository, number, author.getLogin(), comment.getId(), comment.getBody());
+        case "edited" -> {
+          if (payload.getChanges() != null && payload.getChanges().getBody() != null) {
+            editor.editConversationComment(
+                repository,
+                number,
+                comment.getId(),
+                payload.getChanges().getBody().getFrom(),
+                comment.getBody());
+          }
+        }
+        case "deleted" ->
+            editor.editConversationComment(
+                repository, number, comment.getId(), comment.getBody(), null);
+        default -> {}
+      }
       return true;
     } catch (Exception e) {
       LOG.error(
-          "Cannot import comment {} of pull request {} of {}",
+          "Cannot import {} comment {} of pull request {} of {}",
+          payload.getAction(),
           comment.getId(),
           payload.getIssue().getNumber(),
           payload.getRepository().getFullName(),

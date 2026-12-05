@@ -16,6 +16,7 @@ package com.googlesource.gerrit.plugins.github.notification;
 
 import com.google.inject.Inject;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
+import com.googlesource.gerrit.plugins.github.comments.GitHubCommentEditor;
 import com.googlesource.gerrit.plugins.github.comments.GitHubCommentImporter;
 import com.googlesource.gerrit.plugins.github.comments.SyncedComments;
 import java.io.IOException;
@@ -51,36 +52,49 @@ class PullRequestReviewHandler implements WebhookEventHandler<PullRequestReviewH
 
   private final GitHubApp gitHubApp;
   private final GitHubCommentImporter importer;
+  private final GitHubCommentEditor editor;
 
   @Inject
-  PullRequestReviewHandler(GitHubApp gitHubApp, GitHubCommentImporter importer) {
+  PullRequestReviewHandler(
+      GitHubApp gitHubApp, GitHubCommentImporter importer, GitHubCommentEditor editor) {
     this.gitHubApp = gitHubApp;
     this.importer = importer;
+    this.editor = editor;
   }
 
   @Override
   public boolean doAction(Payload payload) throws IOException {
-    if (!"submitted".equals(payload.action)) {
-      return true;
-    }
     Payload.Review review = payload.review;
     if (gitHubApp.isApp(review.user.login, review.user.type)
         || SyncedComments.isFromGerrit(review.body)) {
       return true;
     }
 
+    String repository = payload.repository.fullName;
+    int number = payload.pullRequest.number;
     try {
-      importer.importReview(
-          payload.repository.fullName,
-          payload.pullRequest.number,
-          review.user.login,
-          review.id,
-          GHPullRequestReviewState.valueOf(review.state.toUpperCase(Locale.ROOT)),
-          review.body);
+      switch (payload.action) {
+        case "submitted" ->
+            importer.importReview(
+                repository,
+                number,
+                review.user.login,
+                review.id,
+                GHPullRequestReviewState.valueOf(review.state.toUpperCase(Locale.ROOT)),
+                review.body);
+        case "edited" -> {
+          if (payload.changes != null && payload.changes.body != null) {
+            editor.editReview(
+                repository, number, review.id, payload.changes.body.from, review.body);
+          }
+        }
+        default -> {}
+      }
       return true;
     } catch (Exception e) {
       LOG.error(
-          "Cannot import review {} of pull request {} of {}",
+          "Cannot import {} review {} of pull request {} of {}",
+          payload.action,
           review.id,
           payload.pullRequest.number,
           payload.repository.fullName,
