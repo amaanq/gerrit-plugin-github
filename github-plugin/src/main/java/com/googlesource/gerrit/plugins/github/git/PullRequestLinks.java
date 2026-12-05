@@ -25,6 +25,7 @@ import com.google.inject.Provider;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -39,9 +40,6 @@ import org.slf4j.LoggerFactory;
 public class PullRequestLinks {
   private static final Logger LOG = LoggerFactory.getLogger(PullRequestLinks.class);
 
-  private static final Pattern PULL_REQUEST_FOOTER =
-      Pattern.compile(
-          "^" + PullRequestCommitMessage.PULL_REQUEST_FOOTER + ": (\\S+)$", Pattern.MULTILINE);
   private static final Pattern PULL_REQUEST_NUMBER = Pattern.compile("/pull/(\\d+)$");
 
   private final GitHubApp gitHubApp;
@@ -76,20 +74,18 @@ public class PullRequestLinks {
   public Optional<GHPullRequest> pullRequestOf(Project.NameKey project, Change.Id changeId)
       throws IOException {
     ChangeNotes notes = changeNotesFactory.createChecked(project, changeId);
-    String message;
+    List<String> footers;
     try (Repository repo = repoManager.openRepository(project);
         RevWalk revWalk = new RevWalk(repo)) {
-      message = revWalk.parseCommit(notes.getCurrentPatchSet().commitId()).getFullMessage();
+      footers =
+          revWalk
+              .parseCommit(notes.getCurrentPatchSet().commitId())
+              .getFooterLines(PullRequestCommitMessage.PULL_REQUEST_FOOTER);
     }
-
-    String pullRequestUrl = null;
-    Matcher footer = PULL_REQUEST_FOOTER.matcher(message);
-    while (footer.find()) {
-      pullRequestUrl = footer.group(1);
-    }
-    if (pullRequestUrl == null) {
+    if (footers.isEmpty()) {
       return Optional.empty();
     }
+    String pullRequestUrl = footers.get(footers.size() - 1).strip();
     Matcher number = PULL_REQUEST_NUMBER.matcher(pullRequestUrl);
     if (!number.find()) {
       LOG.warn("Change {} links to {}, which is not a pull request", changeId, pullRequestUrl);
