@@ -133,7 +133,9 @@ public class GitCloneStep extends ImportStep {
     String sourceUri = getSourceUri();
     try (Git git = Git.open(destinationDirectory)) {
       FetchCommand fetch =
-          git.fetch().setRefSpecs("^refs/changes/*", "refs/*:refs/*").setRemote(sourceUri);
+          git.fetch()
+              .setRefSpecs("refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+              .setRemote(sourceUri);
       fetch.setCredentialsProvider(getRepository().getCredentialsProvider());
       if (progress != null) {
         fetch.setProgressMonitor(progress);
