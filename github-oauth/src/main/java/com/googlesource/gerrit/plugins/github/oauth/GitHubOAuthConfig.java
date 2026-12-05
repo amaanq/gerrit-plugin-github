@@ -71,8 +71,6 @@ public class GitHubOAuthConfig {
   public final SortedMap<ScopeKey, List<OAuthProtocol.Scope>> scopes;
   public final Map<String, SortedMap<ScopeKey, List<OAuthProtocol.Scope>>> virtualScopes;
 
-  public final int fileUpdateMaxRetryCount;
-  public final int fileUpdateMaxRetryIntervalMsec;
   public final String oauthHttpHeader;
 
   public final long httpConnectionTimeout;
@@ -115,10 +113,6 @@ public class GitHubOAuthConfig {
     cookieDomain = Optional.ofNullable(config.getString("auth", null, "cookieDomain"));
     scopes = getScopes(config);
     virtualScopes = getVirtualScopes(config);
-
-    fileUpdateMaxRetryCount = config.getInt(CONF_SECTION, "fileUpdateMaxRetryCount", 3);
-    fileUpdateMaxRetryIntervalMsec =
-        config.getInt(CONF_SECTION, "fileUpdateMaxRetryIntervalMsec", 3000);
 
     httpConnectionTimeout =
         TimeUnit.MILLISECONDS.convert(
