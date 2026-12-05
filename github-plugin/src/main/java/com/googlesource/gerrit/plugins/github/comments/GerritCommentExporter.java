@@ -90,6 +90,17 @@ public class GerritCommentExporter implements CommentAddedListener {
       Pattern.compile("^\\(\\d+ (?:inline )?comments?\\)$");
   private static final String CODE_REVIEW = "Code-Review";
   private static final int PAGE_SIZE = 100;
+  private static final int MAX_THREAD_PAGES = 10;
+  private static final String REVIEW_THREADS_QUERY =
+      "query($owner: String!, $name: String!, $number: Int!, $cursor: String) {"
+          + " repository(owner: $owner, name: $name) { pullRequest(number: $number) {"
+          + " reviewThreads(first: 100, after: $cursor) {"
+          + " pageInfo { hasNextPage endCursor }"
+          + " nodes { id isResolved comments(first: 100) { nodes { databaseId } } } } } } }";
+  private static final String RESOLVE_THREAD_MUTATION =
+      "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { thread { id } } }";
+  private static final String UNRESOLVE_THREAD_MUTATION =
+      "mutation($id: ID!) { unresolveReviewThread(input: {threadId: $id}) { thread { id } } }";
   private static final int MAX_FILE_PAGES = 30;
 
   private final PullRequestLinks pullRequestLinks;
@@ -352,6 +363,16 @@ public class GerritCommentExporter implements CommentAddedListener {
       newLinks.put(reply.key.uuid, id);
     }
 
+    Map<Long, Boolean> resolvedByGitHubId = new HashMap<>();
+    for (HumanComment comment : comments) {
+      Long id = newLinks.get(comment.key.uuid);
+      // Review threads start unresolved on GitHub.
+      if (id != null && (replies.contains(comment) || !comment.unresolved)) {
+        resolvedByGitHubId.put(id, !comment.unresolved);
+      }
+    }
+    resolveThreads(repository, number, resolvedByGitHubId);
+
     Optional<Long> newVoteReview = voteReview;
     if (!newLinks.isEmpty() || vote.isPresent()) {
       commentLinks.update(
@@ -364,6 +385,53 @@ public class GerritCommentExporter implements CommentAddedListener {
               newVoteReview.ifPresent(id -> l.setVoteReview(author.get(), id));
             }
           });
+    }
+  }
+
+  /**
+   * Resolves or unresolves the review threads of a pull request that review comments are in.
+   *
+   * @param resolvedByGitHubId whether the thread of each review comment, by ID, is resolved.
+   */
+  private void resolveThreads(String repository, int number, Map<Long, Boolean> resolvedByGitHubId)
+      throws IOException {
+    if (resolvedByGitHubId.isEmpty()) {
+      return;
+    }
+    List<String> ownerAndName = Splitter.on('/').limit(2).splitToList(repository);
+    String cursor = null;
+    for (int page = 0; page < MAX_THREAD_PAGES; page++) {
+      JsonObject variables = new JsonObject();
+      variables.addProperty("owner", ownerAndName.get(0));
+      variables.addProperty("name", ownerAndName.get(1));
+      variables.addProperty("number", number);
+      variables.addProperty("cursor", cursor);
+      JsonObject threads =
+          api.graphQl(repository, REVIEW_THREADS_QUERY, variables)
+              .getAsJsonObject("repository")
+              .getAsJsonObject("pullRequest")
+              .getAsJsonObject("reviewThreads");
+      for (JsonElement element : threads.getAsJsonArray("nodes")) {
+        JsonObject thread = element.getAsJsonObject();
+        for (JsonElement comment : thread.getAsJsonObject("comments").getAsJsonArray("nodes")) {
+          Boolean resolved =
+              resolvedByGitHubId.get(comment.getAsJsonObject().get("databaseId").getAsLong());
+          if (resolved != null && resolved != thread.get("isResolved").getAsBoolean()) {
+            JsonObject threadId = new JsonObject();
+            threadId.addProperty("id", thread.get("id").getAsString());
+            api.graphQl(
+                repository,
+                resolved ? RESOLVE_THREAD_MUTATION : UNRESOLVE_THREAD_MUTATION,
+                threadId);
+            break;
+          }
+        }
+      }
+      JsonObject pageInfo = threads.getAsJsonObject("pageInfo");
+      if (!pageInfo.get("hasNextPage").getAsBoolean()) {
+        return;
+      }
+      cursor = pageInfo.get("endCursor").getAsString();
     }
   }
 
