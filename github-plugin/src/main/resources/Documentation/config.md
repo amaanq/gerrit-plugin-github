@@ -24,31 +24,40 @@ configuration pointing to the Web GitHub instance:
    *** GitHub App registration and credentials
    *** 
 
-   Register Gerrit as a GitHub App on:
+   Register two GitHub Apps on:
    https://github.com/settings/apps/new
-   or on the settings of the organization that is to own it.
+   or on the settings of the organization that is to own them:
+   the App that Gerrit acts as on GitHub, and the App that users sign in with, which can only read their email addresses, so that users do not authorize Gerrit to act on their behalf.
 
-   Settings (assumed Gerrit URL: http://localhost:8080/)
+   Settings of the App that Gerrit acts as (assumed Gerrit URL: http://localhost:8080/)
    * GitHub App name: Gerrit Code Review
    * Homepage URL: http://localhost:8080/
-   * Callback URL: http://localhost:8080/oauth
-   * Expire user authorization tokens: checked
    * Webhook URL: http://localhost:8080/plugins/github-plugin/webhook
    * Webhook secret: a random secret, to be entered below
    * Repository permissions: Contents, Pull requests and Workflows (Read and write)
    * Organization permissions: Members (Read-only)
-   * Account permissions: Email addresses (Read-only)
    * Subscribe to events: Pull request
 
    Then generate a private key for the App, copy it to gerrit/data/github-plugin/app.pem, readable only by Gerrit, and install the App on the repositories to import.
 
    GitHub App ID                  []: 123456
-   GitHub App Client ID           []: Iv23liAbCdEfGhIjKlMn
-   GitHub App Client Secret       : 
-                confirm password : 
    GitHub App Webhook Secret      : 
                 confirm password : 
    GitHub App private key file    [data/github-plugin/app.pem]: 
+
+   Settings of the App that users sign in with
+   * GitHub App name: Gerrit Code Review sign-in
+   * Homepage URL: http://localhost:8080/
+   * Callback URL: http://localhost:8080/oauth
+   * Expire user authorization tokens: checked
+   * Webhook: inactive
+   * Account permissions: Email addresses (Read-only), and no other permissions
+
+   Then generate a client secret for the App, which needs no installation.
+
+   Sign-in GitHub App Client ID   []: Iv23liAbCdEfGhIjKlMn
+   Sign-in GitHub App Client Secret : 
+                confirm password : 
    Gerrit account of the GitHub App [github-app]: 
    Gerrit OAuth implementation    [http/?]: 
    HTTP Authentication Header     [GITHUB_USER]: 
@@ -80,12 +89,14 @@ github.apiUrl
     value for GitHub:Enterprise integration
 
 github.clientId
-:   The `Client ID` of the GitHub App, shown in the settings of the App on GitHub, to log users
-    in through the App. Required.
+:   The `Client ID` of the GitHub App that users sign in with, shown in the settings of the App
+    on GitHub. That App is not the one that Gerrit acts as, and should only read the email
+    addresses of users, as signing in through an App authorizes all of its permissions for the
+    user. Required.
 
 github.clientSecret
-:   A `Client Secret` of the GitHub App, generated in the settings of the App on GitHub. Required.
-    Set it in `secure.config`.
+:   A `Client Secret` of the GitHub App that users sign in with, generated in the settings of the
+    App on GitHub. Required. Set it in `secure.config`.
 
 github.appId
 :   The `App ID` of the GitHub App, shown in the settings of the App on GitHub. Required.

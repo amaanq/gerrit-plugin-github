@@ -200,33 +200,47 @@ Example:
   bazelisk build plugins/singleusergroup
   cp bazel-bin/plugins/singleusergroup/singleusergroup.jar $GERRIT_SITE/plugins/.
 
-### Register Gerrit as a GitHub App
+### Register Gerrit as GitHub Apps
 
-The plugin acts on GitHub as a GitHub App, through which users also log in to
-Gerrit.  Register it on https://github.com/settings/apps/new, or on the
-settings of the organization that is to own it, with:
+The plugin acts on GitHub as a GitHub App, and users sign in to Gerrit with a
+second GitHub App, which can only read their email addresses.  Users thus never
+authorize Gerrit to act on their behalf, as signing in through an App gives it
+all of the permissions of the App for the user.
+
+Register both Apps on https://github.com/settings/apps/new, or on the settings
+of the organization that is to own them.
+
+The App that Gerrit acts as, with:
 
 * GitHub App name: Gerrit
 * Homepage URL: https://review.my-domain.org
-* Callback URL: https://review.my-domain.org/oauth
-* Expire user authorization tokens: checked
 * Webhook URL: https://review.my-domain.org/plugins/github-plugin/webhook
 * Webhook secret: a random secret
 * Repository permissions: Contents, Pull requests and Workflows (Read and
   write)
 * Organization permissions: Members (Read-only)
-* Account permissions: Email addresses (Read-only)
 * Subscribe to events: Pull request
 
-Then generate a client secret and a private key for the App, copy the private
-key to `$GERRIT_SITE/data/github-plugin/app.pem`, readable only by Gerrit, and
-install the App on the repositories to import.
+Then generate a private key for the App, copy it to
+`$GERRIT_SITE/data/github-plugin/app.pem`, readable only by Gerrit, and install
+the App on the repositories to import.
+
+The App that users sign in with, with:
+
+* GitHub App name: Gerrit sign-in
+* Homepage URL: https://review.my-domain.org
+* Callback URL: https://review.my-domain.org/oauth
+* Expire user authorization tokens: checked
+* Webhook: inactive
+* Account permissions: Email addresses (Read-only), and no other permissions
+
+Then generate a client secret for the App, which needs no installation.
 
 Users import the repositories that the App is installed on from the
 "Repositories" page of the "GitHub" menu, which is only offered to users who
 have the `Create Project` capability in Gerrit.
 
-### Running Gerrit init to configure the GitHub App
+### Running Gerrit init to configure the GitHub Apps
 
 * java -jar bazel-bin/gerrit.war init -d `$GERRIT_SITE`
 * User Authentication
@@ -239,11 +253,11 @@ have the `Create Project` capability in Gerrit.
 
 * GitHub URL: [https://github.com]: <confirm>
 * GitHub API URL: [https://api.github.com]: <confirm>
-* GitHub App ID []: <App ID of the App>
-* GitHub App Client ID []: <Client ID of the App>
-* GitHub App Client Secret: <client secret of the App>
-* GitHub App Webhook Secret: <webhook secret of the App>
+* GitHub App ID []: <App ID of the App that Gerrit acts as>
+* GitHub App Webhook Secret: <webhook secret of that App>
 * GitHub App private key file [data/github-plugin/app.pem]: <confirm>
+* Sign-in GitHub App Client ID []: <Client ID of the App that users sign in with>
+* Sign-in GitHub App Client Secret: <client secret of that App>
 * Gerrit account of the GitHub App [github-app]: <confirm>
 * Gerrit OAuth implementation [http/?]: <http or oauth>
 

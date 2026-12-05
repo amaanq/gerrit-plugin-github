@@ -99,20 +99,20 @@ public class InitGitHub implements InitStep {
     Path defaultPrivateKey = pluginData.resolve(APP_PRIVATE_KEY_FILE);
     ui.header("GitHub App registration and credentials");
     ui.message(
-        "Register Gerrit as a GitHub App on:\n%s%s\n"
-            + "or on the settings of the organization that is to own it.\n\n",
+        "Register two GitHub Apps on:\n%s%s\n"
+            + "or on the settings of the organization that is to own them:\n"
+            + "the App that Gerrit acts as on GitHub, and the App that users sign in with, which"
+            + " can only read their email addresses, so that users do not authorize Gerrit to act"
+            + " on their behalf.\n\n",
         github.get("url"), GITHUB_REGISTER_APP_PATH);
-    ui.message("Settings (assumed Gerrit URL: %s)\n", gerritUrl);
+    ui.message("Settings of the App that Gerrit acts as (assumed Gerrit URL: %s)\n", gerritUrl);
     ui.message("* GitHub App name: Gerrit Code Review\n");
     ui.message("* Homepage URL: %s\n", gerritUrl);
-    ui.message("* Callback URL: %s%s\n", gerritUrl, GERRIT_OAUTH_CALLBACK_PATH);
-    ui.message("* Expire user authorization tokens: checked\n");
     ui.message("* Webhook URL: %splugins/%s/webhook\n", gerritUrl, pluginName);
     ui.message("* Webhook secret: a random secret, to be entered below\n");
     ui.message(
         "* Repository permissions: Contents, Pull requests and Workflows (Read and write)\n");
     ui.message("* Organization permissions: Members (Read-only)\n");
-    ui.message("* Account permissions: Email addresses (Read-only)\n");
     ui.message("* Subscribe to events: Pull request\n\n");
     ui.message(
         "Then generate a private key for the App, copy it to %s, readable only by Gerrit, and"
@@ -120,8 +120,6 @@ public class InitGitHub implements InitStep {
         defaultPrivateKey);
 
     github.string("GitHub App ID", "appId", null);
-    github.string("GitHub App Client ID", "clientId", null);
-    github.passwordForKey("GitHub App Client Secret", "clientSecret");
     github.passwordForKey("GitHub App Webhook Secret", "webhookSecret");
     String privateKey =
         github.string(
@@ -131,6 +129,18 @@ public class InitGitHub implements InitStep {
     if (!sitePath.resolve(privateKey).toFile().isFile()) {
       ui.message("NOTE: Copy the private key of the App to %s\n", sitePath.resolve(privateKey));
     }
+
+    ui.message("\nSettings of the App that users sign in with\n");
+    ui.message("* GitHub App name: Gerrit Code Review sign-in\n");
+    ui.message("* Homepage URL: %s\n", gerritUrl);
+    ui.message("* Callback URL: %s%s\n", gerritUrl, GERRIT_OAUTH_CALLBACK_PATH);
+    ui.message("* Expire user authorization tokens: checked\n");
+    ui.message("* Webhook: inactive\n");
+    ui.message("* Account permissions: Email addresses (Read-only), and no other permissions\n\n");
+    ui.message("Then generate a client secret for the App, which needs no installation.\n\n");
+
+    github.string("Sign-in GitHub App Client ID", "clientId", null);
+    github.passwordForKey("Sign-in GitHub App Client Secret", "clientSecret");
     github.string("Gerrit account of the GitHub App", "appAccount", "github-app");
 
     AuthType authType =
