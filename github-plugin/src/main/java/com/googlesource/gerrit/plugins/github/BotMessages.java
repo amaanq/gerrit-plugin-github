@@ -28,8 +28,7 @@ public final class BotMessages {
 
   /** Links a pull request to the change it was imported as: 1. the URL of the change. */
   public static final String PULL_REQUEST_IMPORTED =
-      "This pull request is reviewed on Gerrit: %1$s\n\n"
-          + "Pushing to this pull request adds new patch sets to the change.";
+      "This pull request is reviewed on Gerrit: %1$s";
 
   /**
    * Notes that the change of a pull request was merged: 1. the branch, 2. the merged commit, 3. the
