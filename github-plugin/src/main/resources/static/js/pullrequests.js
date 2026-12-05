@@ -42,7 +42,8 @@ $(function() {
 	$("#submit").click(function() {
 		var destination;
 
-		if(completed || $("input#checkall:checked").length <= 1) {
+		// Skip the import when no pull request is selected.
+		if(completed || $("table tbody input#checkall:checked").length == 0) {
 			$('#pullrequests').submit();
 			return true;
 		} else {
