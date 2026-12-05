@@ -57,6 +57,7 @@ class IssueCommentHandler implements WebhookEventHandler<IssueComment> {
           payload.getRepository().getFullName(),
           payload.getIssue().getNumber(),
           author.getLogin(),
+          comment.getId(),
           comment.getBody());
       return true;
     } catch (Exception e) {

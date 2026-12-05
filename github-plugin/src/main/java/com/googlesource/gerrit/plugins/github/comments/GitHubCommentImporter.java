@@ -45,6 +45,7 @@ import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
+import com.googlesource.gerrit.plugins.github.comments.SyncedComments.Kind;
 import com.googlesource.gerrit.plugins.github.git.GitHubAccounts;
 import com.googlesource.gerrit.plugins.github.git.GitHubUser;
 import com.googlesource.gerrit.plugins.github.git.PullRequestLinks;
@@ -135,9 +136,10 @@ public class GitHubCommentImporter {
    *
    * @param repository the repository of the pull request, as owner/name.
    * @param login the GitHub login of the author of the comment.
+   * @param commentId the ID of the comment on GitHub.
    */
   public void importConversationComment(
-      String repository, int pullRequestNumber, String login, String body)
+      String repository, int pullRequestNumber, String login, long commentId, String body)
       throws IOException, RestApiException, ConfigInvalidException {
     Project.NameKey project = Project.nameKey(repository);
     GHPullRequest pr = gitHubApp.getRepository(repository).getPullRequest(pullRequestNumber);
@@ -151,7 +153,7 @@ public class GitHubCommentImporter {
     Poster poster = posterOf(project, change.get(), login);
     ReviewInput review = new ReviewInput();
     review.message = poster.text("commented", body);
-    review.tag = SyncedComments.GERRIT_TAG;
+    review.tag = SyncedComments.gerritTag(Kind.ISSUE_COMMENT, commentId);
     try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
       gerritApi.changes().id(project.get(), change.get().get()).current().review(review);
     }
@@ -192,7 +194,7 @@ public class GitHubCommentImporter {
 
     Poster poster = posterOf(project, change.get(), login);
     try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
-      postReview(repository, project, change.get(), poster, state, body, comments);
+      postReview(repository, project, change.get(), poster, reviewId, state, body, comments);
     }
   }
 
@@ -201,13 +203,14 @@ public class GitHubCommentImporter {
       Project.NameKey project,
       Change.Id change,
       Poster poster,
+      long reviewId,
       GHPullRequestReviewState state,
       @Nullable String body,
       List<GHPullRequestReviewComment> comments)
       throws IOException, RestApiException {
     ChangeApi changeApi = gerritApi.changes().id(project.get(), change.get());
     ReviewInput review = new ReviewInput();
-    review.tag = SyncedComments.GERRIT_TAG;
+    review.tag = SyncedComments.gerritTag(Kind.REVIEW, reviewId);
 
     List<String> message = new ArrayList<>();
     Optional<Integer> vote = poster.mention() == null ? voteOf(changeApi, state) : Optional.empty();

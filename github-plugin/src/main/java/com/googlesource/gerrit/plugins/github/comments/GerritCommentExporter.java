@@ -448,7 +448,7 @@ public class GerritCommentExporter implements CommentAddedListener {
         notes.getChangeMessages().stream()
             .filter(m -> m.getKey().uuid().equals(metaRevId.name()))
             .findFirst();
-    if (message.isEmpty() || SyncedComments.GERRIT_TAG.equals(message.get().getTag())) {
+    if (message.isEmpty() || SyncedComments.isFromGitHub(message.get().getTag())) {
       return Optional.empty();
     }
 
