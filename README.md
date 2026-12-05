@@ -117,8 +117,12 @@ This plugin also automatically synchronizes comments between GitHub and Gerrit:
 * Because comment thread (un)resolution on Gerrit requires a comment to be
   posted, and GitHub doesn't, we create synthetic comments when the user
   resolves a review thread without posting any comment.
-* Because Gerrit doesn't allow editing and deletion of published comments, these
-  are currently not synchronized into Gerrit.
+* Gerrit doesn't allow editing published comments, but it does allow replacing
+  their text, which is what deleting them does.  When a comment is edited or
+  deleted on GitHub, the plugin replaces its text on Gerrit the same way, with
+  the new text marked *(edited on GitHub)*, or with *(deleted on GitHub)*.  The
+  rest of the reply, such as votes, is kept.  Edits and deletions on Gerrit are
+  not synchronized to GitHub.
 
 Comments are posted on GitHub as the GitHub App, mentioning the GitHub user of
 their author.  If the user doesn't have a Gerrit account, the plugin will create
@@ -244,8 +248,8 @@ The App that Gerrit acts as, with:
 * Repository permissions: Contents, Pull requests and Workflows (Read and
   write), and Issues (Read-only)
 * Organization permissions: Members (Read-only)
-* Subscribe to events: Pull request, Issue comment, Pull request review and
-  Pull request review thread
+* Subscribe to events: Pull request, Issue comment, Pull request review, Pull
+  request review comment and Pull request review thread
 
 Then generate a private key for the App, copy it to
 `$GERRIT_SITE/data/github-plugin/app.pem`, readable only by Gerrit, and install
