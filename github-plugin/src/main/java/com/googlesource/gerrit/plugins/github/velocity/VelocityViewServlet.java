@@ -14,6 +14,7 @@
 package com.googlesource.gerrit.plugins.github.velocity;
 
 import com.google.common.base.MoreObjects;
+import com.google.common.collect.ImmutableSet;
 import com.google.gerrit.server.CurrentUser;
 import com.google.gerrit.server.config.AuthConfig;
 import com.google.inject.Inject;
@@ -22,6 +23,7 @@ import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
+import com.googlesource.gerrit.plugins.github.group.GitHubGroupsCache;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
 import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
 import java.io.IOException;
@@ -52,6 +54,7 @@ public class VelocityViewServlet extends HttpServlet {
   private final Provider<CurrentUser> userProvider;
   private final GitHubConfig config;
   private final GitHubApp gitHubApp;
+  private final GitHubGroupsCache groupsCache;
   private final AuthConfig authConfig;
 
   @Inject
@@ -62,6 +65,7 @@ public class VelocityViewServlet extends HttpServlet {
       Provider<CurrentUser> userProvider,
       GitHubConfig config,
       GitHubApp gitHubApp,
+      GitHubGroupsCache groupsCache,
       AuthConfig authConfig) {
 
     this.velocityRuntime = velocityRuntime;
@@ -70,6 +74,7 @@ public class VelocityViewServlet extends HttpServlet {
     this.userProvider = userProvider;
     this.config = config;
     this.gitHubApp = gitHubApp;
+    this.groupsCache = groupsCache;
     this.authConfig = authConfig;
   }
 
@@ -115,6 +120,9 @@ public class VelocityViewServlet extends HttpServlet {
     if (user.isIdentifiedUser()) {
       model.put("user", user);
       model.put("hub", gitHubLogin.getHub());
+      model.put(
+          "organisations",
+          user.getUserName().map(groupsCache::getOrganizationsForUser).orElse(ImmutableSet.of()));
     }
 
     for (Entry<String, String[]> reqPar : request.getParameterMap().entrySet()) {

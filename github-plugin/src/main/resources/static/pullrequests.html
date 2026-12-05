@@ -41,11 +41,11 @@
               <li>
                 <select id="organisation" name="organisation">
                   <option selected="selected">$myself.login</option>
-                  #foreach( $organisation in $myself.allOrganizations )
-                    #if ( $request.getParameter("organisation") == $organisation.login )
-                      <option selected="selected">$organisation.login</option>
+                  #foreach( $organisation in $organisations )
+                    #if ( $request.getParameter("organisation") == $organisation )
+                      <option selected="selected">$organisation</option>
                     #else
-                      <option>$organisation.login</option>
+                      <option>$organisation</option>
                     #end
                   #end
                 </select>

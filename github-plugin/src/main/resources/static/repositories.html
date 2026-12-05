@@ -40,8 +40,8 @@
               <input class="keycheckbox" type="checkbox" id="selectallcheckbox" checked="checked"/>
               <select id="organisation" name="organisation">
                 <option selected="selected">$myself.login</option>
-                #foreach( $organisation in $myself.allOrganizations )
-                  <option>$organisation.login</option>
+                #foreach( $organisation in $organisations )
+                  <option>$organisation</option>
                 #end
               </select>
               <label class="repository"> / Repository name</label>
