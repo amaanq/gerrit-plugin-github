@@ -14,26 +14,55 @@
 
 package com.googlesource.gerrit.plugins.github.comments;
 
+import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Splitter;
+import com.google.common.base.Strings;
+import com.google.common.collect.Iterables;
+import com.google.gerrit.common.Nullable;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.entities.Change;
+import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.extensions.api.GerritApi;
+import com.google.gerrit.extensions.api.changes.ChangeApi;
+import com.google.gerrit.extensions.api.changes.DraftInput;
 import com.google.gerrit.extensions.api.changes.ReviewInput;
+import com.google.gerrit.extensions.api.changes.ReviewInput.DraftHandling;
+import com.google.gerrit.extensions.client.Comment.Range;
+import com.google.gerrit.extensions.client.ListChangesOption;
+import com.google.gerrit.extensions.client.Side;
+import com.google.gerrit.extensions.common.CommentInfo;
 import com.google.gerrit.extensions.restapi.AuthException;
+import com.google.gerrit.extensions.restapi.ResourceNotFoundException;
 import com.google.gerrit.extensions.restapi.RestApiException;
+import com.google.gerrit.server.git.GitRepositoryManager;
+import com.google.gerrit.server.notedb.ChangeNotes;
 import com.google.gerrit.server.util.ManualRequestContext;
 import com.google.gerrit.server.util.OneOffRequestContext;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
 import com.googlesource.gerrit.plugins.github.git.GitHubAccounts;
 import com.googlesource.gerrit.plugins.github.git.GitHubUser;
 import com.googlesource.gerrit.plugins.github.git.PullRequestLinks;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import org.eclipse.jgit.errors.ConfigInvalidException;
+import org.eclipse.jgit.lib.Repository;
 import org.kohsuke.github.GHPullRequest;
+import org.kohsuke.github.GHPullRequestReviewComment;
+import org.kohsuke.github.GHPullRequestReviewState;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -42,32 +71,60 @@ import org.slf4j.LoggerFactory;
  * imported as, as their authors.
  *
  * <p>The authors of comments get an account if they have none yet, which they use when they sign in
- * with GitHub later on. When the account of an author may not comment on the change, the comment is
+ * with GitHub later on. When the account of an author cannot see the change, the comment is
  * imported as the GitHub App, mentioning its author.
  */
 @Singleton
 public class GitHubCommentImporter {
   private static final Logger LOG = LoggerFactory.getLogger(GitHubCommentImporter.class);
 
+  private static final String CODE_REVIEW = "Code-Review";
+
+  /** Who posts the comments of a GitHub user on a change. */
+  private record Poster(Account.Id account, @Nullable String mention) {
+    /** Returns the text of a comment, mentioning its author if it is posted on their behalf. */
+    String text(String verb, String text) {
+      return mention == null ? text : "@" + mention + " " + verb + " on GitHub:\n\n" + text;
+    }
+  }
+
+  /** A comment to post on a patch set, from a review comment on GitHub. */
+  private record Placed(int patchSet, DraftInput draft) {}
+
+  /** A draft created for a review comment on GitHub. */
+  private record Draft(int patchSet, String id, long gitHubId) {}
+
   private final GitHubApp gitHubApp;
+  private final GitHubAppApi gitHubAppApi;
   private final PullRequestLinks pullRequestLinks;
   private final GitHubAccounts gitHubAccounts;
   private final GitHubAppAccount appAccount;
+  private final CommentLinks commentLinks;
+  private final GitRepositoryManager repoManager;
+  private final ChangeNotes.Factory changeNotesFactory;
   private final OneOffRequestContext requestContext;
   private final GerritApi gerritApi;
 
   @Inject
   GitHubCommentImporter(
       GitHubApp gitHubApp,
+      GitHubAppApi gitHubAppApi,
       PullRequestLinks pullRequestLinks,
       GitHubAccounts gitHubAccounts,
       GitHubAppAccount appAccount,
+      CommentLinks commentLinks,
+      GitRepositoryManager repoManager,
+      ChangeNotes.Factory changeNotesFactory,
       OneOffRequestContext requestContext,
       GerritApi gerritApi) {
     this.gitHubApp = gitHubApp;
+    this.gitHubAppApi = gitHubAppApi;
     this.pullRequestLinks = pullRequestLinks;
     this.gitHubAccounts = gitHubAccounts;
     this.appAccount = appAccount;
+    this.commentLinks = commentLinks;
+    this.repoManager = repoManager;
+    this.changeNotesFactory = changeNotesFactory;
     this.requestContext = requestContext;
     this.gerritApi = gerritApi;
   }
@@ -90,31 +147,294 @@ public class GitHubCommentImporter {
       return;
     }
 
+    Poster poster = posterOf(project, change.get(), login);
     ReviewInput review = new ReviewInput();
-    review.message = body;
+    review.message = poster.text("commented", body);
     review.tag = SyncedComments.GERRIT_TAG;
-    post(project, change.get(), login, review);
+    try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
+      gerritApi.changes().id(project.get(), change.get().get()).current().review(review);
+    }
   }
 
   /**
-   * Posts a review on the current patch set of a change as the account of a GitHub user, or as the
-   * GitHub App on behalf of the user if the account may not.
+   * Imports a review of a pull request into its change: its body as a message, its state as a vote
+   * on Code-Review, and its comments as comments on the patch sets that the commented commits are
+   * imported as.
+   *
+   * @param repository the repository of the pull request, as owner/name.
+   * @param login the GitHub login of the author of the review.
    */
-  private void post(Project.NameKey project, Change.Id change, String login, ReviewInput review)
+  public void importReview(
+      String repository,
+      int pullRequestNumber,
+      String login,
+      long reviewId,
+      GHPullRequestReviewState state,
+      @Nullable String body)
+      throws IOException, RestApiException, ConfigInvalidException {
+    Project.NameKey project = Project.nameKey(repository);
+    GHPullRequest pr = gitHubApp.getRepository(repository).getPullRequest(pullRequestNumber);
+    Optional<Change.Id> change = pullRequestLinks.changeOf(project, pr);
+    if (change.isEmpty()) {
+      LOG.debug(
+          "Pull request {} of {} is not imported: ignoring review", pullRequestNumber, repository);
+      return;
+    }
+    List<GHPullRequestReviewComment> comments = new ArrayList<>();
+    for (GHPullRequestReviewComment comment : pr.listReviewComments()) {
+      if (comment.getPullRequestReviewId() != null
+          && comment.getPullRequestReviewId() == reviewId) {
+        comments.add(comment);
+      }
+    }
+    comments.sort(Comparator.comparingLong(GHPullRequestReviewComment::getId));
+
+    Poster poster = posterOf(project, change.get(), login);
+    try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
+      postReview(repository, project, change.get(), poster, state, body, comments);
+    }
+  }
+
+  private void postReview(
+      String repository,
+      Project.NameKey project,
+      Change.Id change,
+      Poster poster,
+      GHPullRequestReviewState state,
+      @Nullable String body,
+      List<GHPullRequestReviewComment> comments)
+      throws IOException, RestApiException {
+    ChangeApi changeApi = gerritApi.changes().id(project.get(), change.get());
+    ReviewInput review = new ReviewInput();
+    review.tag = SyncedComments.GERRIT_TAG;
+
+    List<String> message = new ArrayList<>();
+    Optional<Integer> vote = poster.mention() == null ? voteOf(changeApi, state) : Optional.empty();
+    if (vote.isPresent()) {
+      review.label(CODE_REVIEW, vote.get());
+    } else if (state == GHPullRequestReviewState.APPROVED) {
+      message.add("Approved on GitHub.");
+    } else if (state == GHPullRequestReviewState.CHANGES_REQUESTED) {
+      message.add("Requested changes on GitHub.");
+    }
+    if (!Strings.isNullOrEmpty(body)) {
+      message.add(body);
+    }
+
+    Map<GHPullRequestReviewComment, Placed> placed = new LinkedHashMap<>();
+    ChangeCommentLinks links = commentLinks.read(project, change);
+    Map<String, CommentInfo> publishedComments = new HashMap<>();
+    for (CommentInfo comment : changeApi.commentsRequest().getAsList()) {
+      publishedComments.put(comment.id, comment);
+    }
+    ChangeNotes notes = changeNotesFactory.createChecked(project, change);
+    Collection<String> currentFiles = changeApi.current().files().keySet();
+    try (Repository repo = repoManager.openRepository(project);
+        ImportedPatchSets patchSets =
+            new ImportedPatchSets(gitHubAppApi, repository, repo, notes.getPatchSets().values())) {
+      for (GHPullRequestReviewComment comment : comments) {
+        Optional<Placed> place = replyTo(comment, links, publishedComments);
+        if (place.isEmpty()) {
+          place = placeOnLine(comment, patchSets);
+        }
+        if (place.isEmpty()) {
+          place = placeOnFile(comment, notes.getCurrentPatchSet(), currentFiles);
+        }
+        if (place.isEmpty()) {
+          message.add("On " + comment.getPath() + ":\n\n" + quote(comment) + comment.getBody());
+          continue;
+        }
+        place.get().draft().message = poster.text("commented", place.get().draft().message);
+        placed.put(comment, place.get());
+      }
+    }
+
+    if (message.isEmpty() && placed.isEmpty() && review.labels == null) {
+      return;
+    }
+    if (!message.isEmpty()) {
+      review.message = poster.text("reviewed", String.join("\n\n", message));
+    }
+
+    List<Draft> drafts = new ArrayList<>();
+    try {
+      for (Map.Entry<GHPullRequestReviewComment, Placed> place : placed.entrySet()) {
+        int patchSet = place.getValue().patchSet();
+        String id = changeApi.revision(patchSet).createDraft(place.getValue().draft()).get().id;
+        drafts.add(new Draft(patchSet, id, place.getKey().getId()));
+      }
+      if (!drafts.isEmpty()) {
+        review.drafts = DraftHandling.PUBLISH_ALL_REVISIONS;
+        review.draftIdsToPublish = drafts.stream().map(Draft::id).toList();
+      }
+      changeApi.current().review(review);
+    } catch (RestApiException | RuntimeException e) {
+      for (Draft draft : drafts) {
+        try {
+          changeApi.revision(draft.patchSet()).draft(draft.id()).delete();
+        } catch (RestApiException deleteFailure) {
+          e.addSuppressed(deleteFailure);
+        }
+      }
+      throw e;
+    }
+
+    if (!drafts.isEmpty()) {
+      commentLinks.update(
+          project, change, l -> drafts.forEach(draft -> l.link(draft.id(), draft.gitHubId())));
+    }
+  }
+
+  /** Places a reply on GitHub in the thread of the comment it replies to on the change. */
+  private static Optional<Placed> replyTo(
+      GHPullRequestReviewComment comment,
+      ChangeCommentLinks links,
+      Map<String, CommentInfo> publishedComments) {
+    if (comment.getInReplyToId() <= 0) {
+      return Optional.empty();
+    }
+    Optional<CommentInfo> parent =
+        links.gerritUuidOf(comment.getInReplyToId()).map(publishedComments::get);
+    if (parent.isEmpty()) {
+      return Optional.empty();
+    }
+    DraftInput draft = new DraftInput();
+    draft.path = parent.get().path;
+    draft.side = parent.get().side;
+    draft.parent = parent.get().parent;
+    draft.line = parent.get().line;
+    draft.range = parent.get().range;
+    draft.inReplyTo = parent.get().id;
+    draft.message = comment.getBody();
+    return Optional.of(new Placed(parent.get().patchSet, draft));
+  }
+
+  /**
+   * Places a review comment on the lines it is on, in the patch set that the commented commit is
+   * imported as, widening ranges to whole lines.
+   */
+  private static Optional<Placed> placeOnLine(
+      GHPullRequestReviewComment comment, ImportedPatchSets patchSets) throws IOException {
+    boolean current = comment.getLine() > 0;
+    int line = current ? comment.getLine() : comment.getOriginalLine();
+    int startLine = current ? comment.getStartLine() : comment.getOriginalStartLine();
+    String commit = current ? comment.getCommitId() : comment.getOriginalCommitId();
+    Optional<PatchSet> patchSet = commit == null ? Optional.empty() : patchSets.of(commit);
+    if (patchSet.isEmpty()) {
+      return Optional.empty();
+    }
+
+    DraftInput draft = newTopLevelDraft(comment);
+    boolean parent = comment.getSide() == GHPullRequestReviewComment.Side.LEFT;
+    if (parent) {
+      draft.side = Side.PARENT;
+    }
+    if (line > 0) {
+      draft.line = line;
+      if (startLine > 0 && startLine < line) {
+        OptionalInt endCharacter =
+            patchSets.lineLength(patchSet.get(), parent, comment.getPath(), line);
+        if (endCharacter.isPresent()) {
+          draft.range = new Range();
+          draft.range.startLine = startLine;
+          draft.range.startCharacter = 0;
+          draft.range.endLine = line;
+          draft.range.endCharacter = endCharacter.getAsInt();
+        }
+      }
+    }
+    return Optional.of(new Placed(patchSet.get().number(), draft));
+  }
+
+  /**
+   * Places a review comment that cannot be placed on its lines on its file in the current patch
+   * set, quoting the lines.
+   */
+  private static Optional<Placed> placeOnFile(
+      GHPullRequestReviewComment comment, PatchSet currentPatchSet, Collection<String> files) {
+    if (!files.contains(comment.getPath())) {
+      return Optional.empty();
+    }
+    DraftInput draft = newTopLevelDraft(comment);
+    draft.message = quote(comment) + comment.getBody();
+    return Optional.of(new Placed(currentPatchSet.number(), draft));
+  }
+
+  private static DraftInput newTopLevelDraft(GHPullRequestReviewComment comment) {
+    DraftInput draft = new DraftInput();
+    draft.path = comment.getPath();
+    draft.message = comment.getBody();
+    draft.unresolved = true;
+    return draft;
+  }
+
+  /** Quotes the lines that a review comment is on, as found at the end of its diff hunk. */
+  @VisibleForTesting
+  static String quote(GHPullRequestReviewComment comment) {
+    boolean current = comment.getLine() > 0;
+    int line = current ? comment.getLine() : comment.getOriginalLine();
+    int startLine = current ? comment.getStartLine() : comment.getOriginalStartLine();
+    if (line <= 0 || comment.getDiffHunk() == null) {
+      return "";
+    }
+    int count = startLine > 0 && startLine < line ? line - startLine + 1 : 1;
+    List<String> hunk = Splitter.on('\n').splitToList(comment.getDiffHunk());
+    StringBuilder quote =
+        new StringBuilder(
+            count == 1 ? "Line " + line + ":\n" : "Lines " + startLine + "-" + line + ":\n");
+    for (String hunkLine : Iterables.skip(hunk, Math.max(0, hunk.size() - count))) {
+      quote.append("> ").append(hunkLine.isEmpty() ? "" : hunkLine.substring(1)).append('\n');
+    }
+    return quote.append('\n').toString();
+  }
+
+  /**
+   * Returns the vote on Code-Review of the current account for the state of a review on GitHub: the
+   * highest vote it may give for approvals, and -1, or the lowest if it may not, for requests for
+   * changes.
+   */
+  private static Optional<Integer> voteOf(ChangeApi changeApi, GHPullRequestReviewState state)
+      throws RestApiException {
+    if (state != GHPullRequestReviewState.APPROVED
+        && state != GHPullRequestReviewState.CHANGES_REQUESTED) {
+      return Optional.empty();
+    }
+    Collection<String> permitted =
+        changeApi
+            .get(EnumSet.of(ListChangesOption.DETAILED_LABELS))
+            .permittedLabels
+            .get(CODE_REVIEW);
+    if (permitted == null) {
+      return Optional.empty();
+    }
+    List<Integer> values =
+        permitted.stream().map(v -> Integer.parseInt(v.trim())).sorted().toList();
+    if (state == GHPullRequestReviewState.APPROVED) {
+      int highest = values.get(values.size() - 1);
+      return highest > 0 ? Optional.of(highest) : Optional.empty();
+    }
+    if (values.contains(-1)) {
+      return Optional.of(-1);
+    }
+    int lowest = values.get(0);
+    return lowest < 0 ? Optional.of(lowest) : Optional.empty();
+  }
+
+  /**
+   * Returns who posts the comments of a GitHub user on a change: the account of the user, which is
+   * registered if the user has none yet, or the GitHub App on behalf of the user if the account
+   * cannot see the change.
+   */
+  private Poster posterOf(Project.NameKey project, Change.Id change, String login)
       throws IOException, RestApiException, ConfigInvalidException {
     Account.Id author =
         gitHubAccounts.getOrRegister(GitHubUser.of(gitHubApp.getHub(project.get()).getUser(login)));
     try (ManualRequestContext ctx = requestContext.openAs(author)) {
-      gerritApi.changes().id(project.get(), change.get()).current().review(review);
-      return;
-    } catch (AuthException e) {
-      LOG.info("{} may not comment on change {}: commenting as the GitHub App", login, change, e);
-    }
-
-    review.message = "@" + login + " commented on GitHub:\n\n" + review.message;
-    review.labels = null;
-    try (ManualRequestContext ctx = requestContext.openAs(appAccount.getId())) {
-      gerritApi.changes().id(project.get(), change.get()).current().review(review);
+      var unused = gerritApi.changes().id(project.get(), change.get()).get();
+      return new Poster(author, null);
+    } catch (AuthException | ResourceNotFoundException e) {
+      LOG.info("{} cannot see change {}: commenting as the GitHub App", login, change);
+      return new Poster(appAccount.getId(), login);
     }
   }
 }
