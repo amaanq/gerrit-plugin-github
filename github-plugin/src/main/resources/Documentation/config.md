@@ -6,7 +6,7 @@ This plugin provides a customized Gerrit init step for the self-configuration of
 the main GitHub and Gerrit authentication settings for allowing the github-oauth
 library to work properly.
 
-GitHub OAuth library rely on Gerrit HTTP authentication defined during the standard
+Users log in through the GitHub App, with the GitHub OAuth library, which relies on Gerrit HTTP authentication defined during the standard
 Gerrit init steps. It also requires GitHub OAuth token cipher configuration
 (details `Key configuration` section) but provides convenient defaults for it.
 See below a sample session of relevant init steps for a default
@@ -21,21 +21,36 @@ configuration pointing to the Web GitHub instance:
 
    NOTE: You might need to configure a proxy using http.proxy if you run Gerrit behind a firewall.
 
-   *** GitHub OAuth registration and credentials
+   *** GitHub App registration and credentials
    *** 
 
-   Register Gerrit as GitHub application on:
-   https://github.com/settings/applications/new
+   Register Gerrit as a GitHub App on:
+   https://github.com/settings/apps/new
+   or on the settings of the organization that is to own it.
 
    Settings (assumed Gerrit URL: http://localhost:8080/)
-   * Application name: Gerrit Code Review
+   * GitHub App name: Gerrit Code Review
    * Homepage URL: http://localhost:8080/
-   * Authorization callback URL: http://localhost:8080/oauth
+   * Callback URL: http://localhost:8080/oauth
+   * Expire user authorization tokens: checked
+   * Webhook URL: http://localhost:8080/plugins/github-plugin/webhook
+   * Webhook secret: a random secret, to be entered below
+   * Repository permissions: Contents, Pull requests and Workflows (Read and write)
+   * Organization permissions: Members (Read-only)
+   * Account permissions: Email addresses (Read-only)
+   * Subscribe to events: Pull request
 
-   After registration is complete, enter the generated OAuth credentials:
-   GitHub Client ID               [1ebea047915210179cf5]: 
-   ClientSecret                   []: f82c3f9b3802666f2adcc4c8cacfb164295b0a99
-   confirm password : 
+   Then generate a private key for the App, copy it to gerrit/data/github-plugin/app.pem, readable only by Gerrit, and install the App on the repositories to import.
+
+   GitHub App ID                  []: 123456
+   GitHub App Client ID           []: Iv23liAbCdEfGhIjKlMn
+   GitHub App Client Secret       : 
+                confirm password : 
+   GitHub App Webhook Secret      : 
+                confirm password : 
+   GitHub App private key file    [data/github-plugin/app.pem]: 
+   Gerrit account of the GitHub App [github-app]: 
+   Gerrit OAuth implementation    [http/?]: 
    HTTP Authentication Header     [GITHUB_USER]: 
 
    *** GitHub OAuth token cipher configuration
@@ -65,10 +80,12 @@ github.apiUrl
     value for GitHub:Enterprise integration
 
 github.clientId
-:   The `Client ID`, that was received from GitHub when the application was registered. Required.
+:   The `Client ID` of the GitHub App, shown in the settings of the App on GitHub, to log users
+    in through the App. Required.
 
 github.clientSecret
-:   The `Client Secret`, that was received from GitHub when the application was registered. Required.
+:   A `Client Secret` of the GitHub App, generated in the settings of the App on GitHub. Required.
+    Set it in `secure.config`.
 
 github.appId
 :   The `App ID` of the GitHub App, shown in the settings of the App on GitHub. Required.

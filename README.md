@@ -200,17 +200,29 @@ Example:
   bazelisk build plugins/singleusergroup
   cp bazel-bin/plugins/singleusergroup/singleusergroup.jar $GERRIT_SITE/plugins/.
 
-### Register Gerrit as a Github OAuth application ###
+### Register Gerrit as a GitHub App
 
-* login to Github
-* open the URL: https://github.com/settings/applications/new
-* Application name: Gerrit
+The plugin acts on GitHub as a GitHub App, through which users also log in to
+Gerrit.  Register it on https://github.com/settings/apps/new, or on the
+settings of the organization that is to own it, with:
+
+* GitHub App name: Gerrit
 * Homepage URL: https://review.my-domain.org
-* Authorization callback URL: https://review.my-domain.org/oauth
+* Callback URL: https://review.my-domain.org/oauth
+* Expire user authorization tokens: checked
+* Webhook URL: https://review.my-domain.org/plugins/github-plugin/webhook
+* Webhook secret: a random secret
+* Repository permissions: Contents, Pull requests and Workflows (Read and
+  write)
+* Organization permissions: Members (Read-only)
+* Account permissions: Email addresses (Read-only)
+* Subscribe to events: Pull request
 
-Note: Client ID & Client Secret are generated that used in the next step.
+Then generate a client secret and a private key for the App, copy the private
+key to `$GERRIT_SITE/data/github-plugin/app.pem`, readable only by Gerrit, and
+install the App on the repositories to import.
 
-### Running Gerrit init to configure GitHub OAuth
+### Running Gerrit init to configure the GitHub App
 
 * java -jar bazel-bin/gerrit.war init -d `$GERRIT_SITE`
 * User Authentication
@@ -223,23 +235,20 @@ Note: Client ID & Client Secret are generated that used in the next step.
 
 * GitHub URL: [https://github.com]: <confirm>
 * GitHub API URL: [https://api.github.com]: <confirm>
-* ClientId []: <provided client id from previous step>
-* ClientSecret []: <provided client secret from previous step>
+* GitHub App ID []: <App ID of the App>
+* GitHub App Client ID []: <Client ID of the App>
+* GitHub App Client Secret: <client secret of the App>
+* GitHub App Webhook Secret: <webhook secret of the App>
+* GitHub App private key file [data/github-plugin/app.pem]: <confirm>
+* Gerrit account of the GitHub App [github-app]: <confirm>
 * Gerrit OAuth implementation [http/?]: <http or oauth>
 
 ### Receiving Pull Request events to automatically import
 
 Pull requests are imported as they are opened and updated through the webhook
 of the GitHub App, which is sent by GitHub for every installation of the App.
-
-* In the settings of the GitHub App, activate the webhook, with:
-  * the payload URL
-    `https://your-gerrit-host.example/plugins/github-plugin/webhook`;
-  * a webhook secret, which is required;
-  * the "Pull request" event subscribed to.
-* Edit `etc/secure.config` in your `$gerrit_site`.
-  * Add the webhook secret as `webhookSecret` entry in `github` section of
-    `etc/secure.config`.
+Webhook events are verified with the webhook secret of the App, and rejected
+when it is not set.
 
 Pull requests are imported as the Gerrit account `github-app`, which the plugin
 creates as a service user when it starts.  Another account can be configured as
