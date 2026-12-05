@@ -111,9 +111,12 @@ public class InitGitHub implements InitStep {
     ui.message("* Webhook URL: %splugins/%s/webhook\n", gerritUrl, pluginName);
     ui.message("* Webhook secret: a random secret, to be entered below\n");
     ui.message(
-        "* Repository permissions: Contents, Pull requests and Workflows (Read and write)\n");
+        "* Repository permissions: Contents, Pull requests and Workflows (Read and write),"
+            + " and Issues (Read-only)\n");
     ui.message("* Organization permissions: Members (Read-only)\n");
-    ui.message("* Subscribe to events: Pull request\n\n");
+    ui.message(
+        "* Subscribe to events: Pull request, Issue comment, Pull request review and Pull"
+            + " request review thread\n\n");
     ui.message(
         "Then generate a private key for the App, copy it to %s, readable only by Gerrit, and"
             + " install the App on the repositories to import.\n\n",

@@ -100,6 +100,31 @@ its change.  Closing a pull request abandons its change, reopening it restores
 the change, and editing its title or description updates the commit message of
 the change.
 
+This plugin also automatically synchronizes comments between GitHub and Gerrit:
+
+* Direct GitHub PR comments without any review are converted to Gerrit replies
+  without any reviews.
+* GitHub PR reviews are converted to Gerrit replies, and any reviews made are
+  attached.  Because of the way we convert pull requests into Gerrit changes,
+  comments made on individual Github commits and/or lines not in Gerrit's current
+  rebase can end up existing, so we move those to file-level and attach the
+  relevant diff.  Likewise, Gerrit allows users to comment on commit messages,
+  and those are posted as part of the main comment.
+* GitHub PR approval/change requests are turned into Code-Review votes.  The
+  plugin will look up the permissions of the user giving the vote, and give the
+  magnitudally highest vote in each direction (so e.g. a random user's approval
+  is CR+1, but a project owner's approval on GitHub is CR+2).
+* Because comment thread (un)resolution on Gerrit requires a comment to be
+  posted, and GitHub doesn't, we create synthetic comments when the user
+  resolves a review thread without posting any comment.
+* Because Gerrit doesn't allow editing and deletion of published comments, these
+  are currently not synchronized into Gerrit.
+
+Comments are posted on GitHub as the GitHub App, mentioning the GitHub user of
+their author.  If the user doesn't have a Gerrit account, the plugin will create
+one, and if the user later signs into Gerrit they will adopt their comments
+automatically.
+
 How to build this plugin
 ------------------------
 
@@ -217,9 +242,10 @@ The App that Gerrit acts as, with:
 * Webhook URL: https://review.my-domain.org/plugins/github-plugin/webhook
 * Webhook secret: a random secret
 * Repository permissions: Contents, Pull requests and Workflows (Read and
-  write)
+  write), and Issues (Read-only)
 * Organization permissions: Members (Read-only)
-* Subscribe to events: Pull request
+* Subscribe to events: Pull request, Issue comment, Pull request review and
+  Pull request review thread
 
 Then generate a private key for the App, copy it to
 `$GERRIT_SITE/data/github-plugin/app.pem`, readable only by Gerrit, and install
