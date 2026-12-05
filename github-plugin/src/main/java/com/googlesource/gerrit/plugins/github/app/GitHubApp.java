@@ -1,0 +1,131 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package com.googlesource.gerrit.plugins.github.app;
+
+import com.google.common.cache.CacheBuilder;
+import com.google.common.cache.CacheLoader;
+import com.google.common.cache.LoadingCache;
+import com.google.common.util.concurrent.UncheckedExecutionException;
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.GitHubConfig;
+import com.googlesource.gerrit.plugins.github.oauth.GitHubHttpConnector;
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import org.eclipse.jgit.transport.CredentialsProvider;
+import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
+import org.kohsuke.github.GHAppInstallationToken;
+import org.kohsuke.github.GHRepository;
+import org.kohsuke.github.GitHub;
+import org.kohsuke.github.GitHubBuilder;
+import org.kohsuke.github.authorization.AuthorizationProvider;
+
+/**
+ * The GitHub App that the plugin acts as on GitHub.
+ *
+ * <p>The App acts on a repository through its installation on the owner of the repository, with
+ * installation tokens that are cached until shortly before they expire.
+ */
+@Singleton
+public class GitHubApp {
+  /** The user name to authenticate to Git with installation tokens. */
+  public static final String GIT_USERNAME = "x-access-token";
+
+  private static final Duration TOKEN_RENEWAL = Duration.ofMinutes(5);
+  private static final Duration INSTALLATION_CACHE_EXPIRY = Duration.ofMinutes(10);
+
+  private final GitHubConfig config;
+  private final GitHubHttpConnector connector;
+  private final GitHub appHub;
+  private final LoadingCache<String, Long> installationIdByRepository;
+  private final Map<Long, GHAppInstallationToken> tokenByInstallationId = new ConcurrentHashMap<>();
+
+  @Inject
+  GitHubApp(GitHubConfig config, GitHubHttpConnector connector) throws IOException {
+    this.config = config;
+    this.connector = connector;
+    this.appHub = newHub(GitHubAppJwt.fromPemFile(config.appId, config.appPrivateKey));
+    this.installationIdByRepository =
+        CacheBuilder.newBuilder()
+            .expireAfterWrite(INSTALLATION_CACHE_EXPIRY)
+            .build(
+                new CacheLoader<String, Long>() {
+                  @Override
+                  public Long load(String repository) throws IOException {
+                    String[] ownerAndName = repository.split("/", 2);
+                    return appHub
+                        .getApp()
+                        .getInstallationByRepository(ownerAndName[0], ownerAndName[1])
+                        .getId();
+                  }
+                });
+  }
+
+  /** Returns the GitHub API as the installation of the App that has access to a repository. */
+  public GitHub getHub(String repository) throws IOException {
+    long installationId = getInstallationId(repository);
+    return newHub(() -> "token " + getInstallationToken(installationId));
+  }
+
+  /** Returns a repository, as the installation of the App that has access to it. */
+  public GHRepository getRepository(String repository) throws IOException {
+    return getHub(repository).getRepository(repository);
+  }
+
+  /** Returns credentials to fetch from and push to a repository with Git. */
+  public CredentialsProvider getCredentialsProvider(String repository) throws IOException {
+    return new UsernamePasswordCredentialsProvider(
+        GIT_USERNAME, getInstallationToken(getInstallationId(repository)));
+  }
+
+  /**
+   * Returns a valid token of the installation that has access to a repository, for Git clients that
+   * cannot ask for a new token on their own, such as replication.
+   */
+  public String getInstallationToken(String repository) throws IOException {
+    return getInstallationToken(getInstallationId(repository));
+  }
+
+  private long getInstallationId(String repository) throws IOException {
+    try {
+      return installationIdByRepository.get(repository);
+    } catch (ExecutionException | UncheckedExecutionException e) {
+      throw new IOException(
+          "GitHub App is not installed with access to repository " + repository, e.getCause());
+    }
+  }
+
+  private String getInstallationToken(long installationId) throws IOException {
+    GHAppInstallationToken token = tokenByInstallationId.get(installationId);
+    if (token == null
+        || token.getExpiresAt().toInstant().isBefore(Instant.now().plus(TOKEN_RENEWAL))) {
+      token = appHub.getApp().getInstallationById(installationId).createToken().create();
+      tokenByInstallationId.put(installationId, token);
+    }
+    return token.getToken();
+  }
+
+  private GitHub newHub(AuthorizationProvider authorization) throws IOException {
+    return new GitHubBuilder()
+        .withEndpoint(config.gitHubApiUrl)
+        .withAuthorizationProvider(authorization)
+        .withConnector(connector)
+        .build();
+  }
+}

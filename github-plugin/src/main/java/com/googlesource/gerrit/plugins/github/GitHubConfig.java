@@ -44,6 +44,9 @@ public class GitHubConfig extends GitHubOAuthConfig {
   private static final String CONF_WEBHOOK_SECRET = "webhookSecret";
   private static final String CONF_WEBHOOK_USER = "webhookUser";
   private static final String CONF_IMPORT_ACCOUNT_ID = "importAccountId";
+  private static final String CONF_APP_ID = "appId";
+  private static final String CONF_APP_PRIVATE_KEY = "appPrivateKey";
+  private static final String APP_PRIVATE_KEY_DEFAULT = "data/github-plugin/app.pem";
   private static final String DEFAULT_SERVER = "default";
 
   public final Path gitDir;
@@ -58,6 +61,8 @@ public class GitHubConfig extends GitHubOAuthConfig {
   public final String webhookSecret;
   public final String webhookUser;
   public final Account.Id importAccountId;
+  public final long appId;
+  public final Path appPrivateKey;
   private final Table<String, String, NextPage> wizardFromTo = HashBasedTable.create();
 
   public static class NextPage {
@@ -101,6 +106,12 @@ public class GitHubConfig extends GitHubOAuthConfig {
     webhookSecret = config.getString(CONF_SECTION, null, CONF_WEBHOOK_SECRET);
     webhookUser = config.getString(CONF_SECTION, null, CONF_WEBHOOK_USER);
     importAccountId = Account.id(config.getInt(CONF_SECTION, CONF_IMPORT_ACCOUNT_ID, 1000000));
+    appId = config.getLong(CONF_SECTION, null, CONF_APP_ID, 0);
+    appPrivateKey =
+        site.resolve(
+            MoreObjects.firstNonNull(
+                config.getString(CONF_SECTION, null, CONF_APP_PRIVATE_KEY),
+                APP_PRIVATE_KEY_DEFAULT));
   }
 
   private void parseWizardFlow(String[] wizardFlows, String server) {

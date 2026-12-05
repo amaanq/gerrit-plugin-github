@@ -70,6 +70,15 @@ github.clientId
 github.clientSecret
 :   The `Client Secret`, that was received from GitHub when the application was registered. Required.
 
+github.appId
+:   The `App ID` of the GitHub App, shown in the settings of the App on GitHub. Required.
+
+github.appPrivateKey
+:   Path to the private key of the GitHub App, as downloaded from the settings of the App on
+    GitHub, either absolute or relative to the Gerrit site. The plugin authenticates as the App
+    with it, and acts on repositories through the installations of the App.
+    Default is `data/github-plugin/app.pem`.
+
 github.scopes
 :   The GitHub scopes for allowing access to the user's public or private profile, organisations and 
     repositories. See [GitHub Scopes definition](https://developer.github.com/v3/oauth/#scopes) 
