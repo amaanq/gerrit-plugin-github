@@ -186,6 +186,14 @@ public final class BotMessages {
    */
   public static final String GITHUB_EDITED = "*(edited on GitHub)*";
 
+  /**
+   * Follows the text of a comment made on GitHub that was too long for Gerrit.
+   *
+   * <p>Comments cut short before this is changed keep the previous note, and are no longer edited
+   * when they are edited on GitHub.
+   */
+  public static final String GITHUB_CUT_SHORT = "*(cut short, see the rest on GitHub)*";
+
   /** Replaces the text of a comment that was deleted on GitHub. */
   public static final String GITHUB_DELETED = "*(deleted on GitHub)*";
 

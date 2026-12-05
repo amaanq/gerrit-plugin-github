@@ -63,6 +63,7 @@ public class GitHubCommentEditor {
   private final GitHubApp gitHubApp;
   private final PullRequestLinks pullRequestLinks;
   private final CommentLinks commentLinks;
+  private final ImportedBodies importedBodies;
   private final ChangeNotes.Factory changeNotesFactory;
   private final ChangeMessagesUtil changeMessagesUtil;
   private final CommentsUtil commentsUtil;
@@ -75,6 +76,7 @@ public class GitHubCommentEditor {
       GitHubApp gitHubApp,
       PullRequestLinks pullRequestLinks,
       CommentLinks commentLinks,
+      ImportedBodies importedBodies,
       ChangeNotes.Factory changeNotesFactory,
       ChangeMessagesUtil changeMessagesUtil,
       CommentsUtil commentsUtil,
@@ -84,6 +86,7 @@ public class GitHubCommentEditor {
     this.gitHubApp = gitHubApp;
     this.pullRequestLinks = pullRequestLinks;
     this.commentLinks = commentLinks;
+    this.importedBodies = importedBodies;
     this.changeNotesFactory = changeNotesFactory;
     this.changeMessagesUtil = changeMessagesUtil;
     this.commentsUtil = commentsUtil;
@@ -175,7 +178,8 @@ public class GitHubCommentEditor {
           target.get().change());
       return;
     }
-    Optional<String> text = replaceBody(comment.get().message, oldBody, newBody);
+    Optional<String> text =
+        replaceBody(comment.get().message, importedBodies.of(oldBody), importedBodies.of(newBody));
     if (text.isEmpty()) {
       LOG.warn(
           "Comment {} of change {} does not have the body of review comment {}: not editing it",
@@ -228,7 +232,9 @@ public class GitHubCommentEditor {
       LOG.debug("No message of change {} is tagged {}: not editing it", target.change(), tag);
       return;
     }
-    Optional<String> text = replaceBody(message.get().getMessage(), oldBody, newBody);
+    Optional<String> text =
+        replaceBody(
+            message.get().getMessage(), importedBodies.of(oldBody), importedBodies.of(newBody));
     if (text.isEmpty()) {
       LOG.warn(
           "Message {} of change {} does not have the body of {}: not editing it",

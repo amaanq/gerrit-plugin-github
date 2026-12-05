@@ -109,6 +109,7 @@ public class GitHubCommentImporter {
   private final GitHubAccounts gitHubAccounts;
   private final GitHubAppAccount appAccount;
   private final CommentLinks commentLinks;
+  private final ImportedBodies importedBodies;
   private final GitRepositoryManager repoManager;
   private final ChangeNotes.Factory changeNotesFactory;
   private final OneOffRequestContext requestContext;
@@ -122,6 +123,7 @@ public class GitHubCommentImporter {
       GitHubAccounts gitHubAccounts,
       GitHubAppAccount appAccount,
       CommentLinks commentLinks,
+      ImportedBodies importedBodies,
       GitRepositoryManager repoManager,
       ChangeNotes.Factory changeNotesFactory,
       OneOffRequestContext requestContext,
@@ -132,6 +134,7 @@ public class GitHubCommentImporter {
     this.gitHubAccounts = gitHubAccounts;
     this.appAccount = appAccount;
     this.commentLinks = commentLinks;
+    this.importedBodies = importedBodies;
     this.repoManager = repoManager;
     this.changeNotesFactory = changeNotesFactory;
     this.requestContext = requestContext;
@@ -159,7 +162,7 @@ public class GitHubCommentImporter {
 
     Poster poster = posterOf(project, change.get(), login);
     ReviewInput review = new ReviewInput();
-    review.message = poster.text(BotMessages.GITHUB_COMMENT_ON_BEHALF, body);
+    review.message = poster.text(BotMessages.GITHUB_COMMENT_ON_BEHALF, importedBodies.of(body));
     review.tag = SyncedComments.gerritTag(Kind.ISSUE_COMMENT, commentId);
     try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
       gerritApi.changes().id(project.get(), change.get().get()).current().review(review);
@@ -229,7 +232,7 @@ public class GitHubCommentImporter {
       message.add(BotMessages.GITHUB_CHANGES_REQUESTED);
     }
     if (!Strings.isNullOrEmpty(body)) {
-      message.add(body);
+      message.add(importedBodies.of(body));
     }
 
     Map<GHPullRequestReviewComment, Placed> placed = new LinkedHashMap<>();
@@ -244,7 +247,7 @@ public class GitHubCommentImporter {
         ImportedPatchSets patchSets =
             new ImportedPatchSets(gitHubAppApi, repository, repo, notes.getPatchSets().values())) {
       for (GHPullRequestReviewComment comment : comments) {
-        String commentBody = comment.getBody();
+        String commentBody = importedBodies.of(comment.getBody());
         Optional<Placed> place = replyTo(comment, commentBody, links, publishedComments);
         if (place.isEmpty()) {
           place = placeOnLine(comment, commentBody, patchSets);
