@@ -244,12 +244,13 @@ public class GitHubCommentImporter {
         ImportedPatchSets patchSets =
             new ImportedPatchSets(gitHubAppApi, repository, repo, notes.getPatchSets().values())) {
       for (GHPullRequestReviewComment comment : comments) {
-        Optional<Placed> place = replyTo(comment, links, publishedComments);
+        String commentBody = comment.getBody();
+        Optional<Placed> place = replyTo(comment, commentBody, links, publishedComments);
         if (place.isEmpty()) {
-          place = placeOnLine(comment, patchSets);
+          place = placeOnLine(comment, commentBody, patchSets);
         }
         if (place.isEmpty()) {
-          place = placeOnFile(comment, notes.getCurrentPatchSet(), currentFiles);
+          place = placeOnFile(comment, commentBody, notes.getCurrentPatchSet(), currentFiles);
         }
         if (place.isEmpty()) {
           message.add(
@@ -257,7 +258,7 @@ public class GitHubCommentImporter {
                   BotMessages.GITHUB_COMMENT_ON_FILE,
                   comment.getPath(),
                   quote(comment),
-                  comment.getBody()));
+                  commentBody));
           continue;
         }
         place.get().draft().message =
@@ -382,6 +383,7 @@ public class GitHubCommentImporter {
   /** Places a reply on GitHub in the thread of the comment it replies to on the change. */
   private static Optional<Placed> replyTo(
       GHPullRequestReviewComment comment,
+      String body,
       ChangeCommentLinks links,
       Map<String, CommentInfo> publishedComments) {
     if (comment.getInReplyToId() <= 0) {
@@ -399,7 +401,7 @@ public class GitHubCommentImporter {
     draft.line = parent.get().line;
     draft.range = parent.get().range;
     draft.inReplyTo = parent.get().id;
-    draft.message = comment.getBody();
+    draft.message = body;
     return Optional.of(new Placed(parent.get().patchSet, draft));
   }
 
@@ -408,7 +410,8 @@ public class GitHubCommentImporter {
    * imported as, widening ranges to whole lines.
    */
   private static Optional<Placed> placeOnLine(
-      GHPullRequestReviewComment comment, ImportedPatchSets patchSets) throws IOException {
+      GHPullRequestReviewComment comment, String body, ImportedPatchSets patchSets)
+      throws IOException {
     boolean current = comment.getLine() > 0;
     int line = current ? comment.getLine() : comment.getOriginalLine();
     int startLine = current ? comment.getStartLine() : comment.getOriginalStartLine();
@@ -418,7 +421,7 @@ public class GitHubCommentImporter {
       return Optional.empty();
     }
 
-    DraftInput draft = newTopLevelDraft(comment);
+    DraftInput draft = newTopLevelDraft(comment, body);
     boolean parent = comment.getSide() == GHPullRequestReviewComment.Side.LEFT;
     if (parent) {
       draft.side = Side.PARENT;
@@ -445,19 +448,22 @@ public class GitHubCommentImporter {
    * set, quoting the lines.
    */
   private static Optional<Placed> placeOnFile(
-      GHPullRequestReviewComment comment, PatchSet currentPatchSet, Collection<String> files) {
+      GHPullRequestReviewComment comment,
+      String body,
+      PatchSet currentPatchSet,
+      Collection<String> files) {
     if (!files.contains(comment.getPath())) {
       return Optional.empty();
     }
-    DraftInput draft = newTopLevelDraft(comment);
-    draft.message = quote(comment) + comment.getBody();
+    DraftInput draft = newTopLevelDraft(comment, body);
+    draft.message = quote(comment) + body;
     return Optional.of(new Placed(currentPatchSet.number(), draft));
   }
 
-  private static DraftInput newTopLevelDraft(GHPullRequestReviewComment comment) {
+  private static DraftInput newTopLevelDraft(GHPullRequestReviewComment comment, String body) {
     DraftInput draft = new DraftInput();
     draft.path = comment.getPath();
-    draft.message = comment.getBody();
+    draft.message = body;
     draft.unresolved = true;
     return draft;
   }
