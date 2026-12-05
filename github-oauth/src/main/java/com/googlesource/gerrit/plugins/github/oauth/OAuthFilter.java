@@ -77,7 +77,6 @@ public class OAuthFilter implements Filter {
 
   public static boolean skipOAuth(HttpServletRequest httpRequest) {
     return isStaticResource(httpRequest)
-        || isRpcCall(httpRequest)
         || isAuthenticatedRestCall(httpRequest)
         || isAllowed(httpRequest);
   }
@@ -99,10 +98,6 @@ public class OAuthFilter implements Filter {
   private static boolean isAllowed(HttpServletRequest httpRequest) {
     String[] requestPathParts = httpRequest.getRequestURI().split("/");
     return requestPathParts.length > 1 && GERRIT_ALLOWED_PATHS.contains(requestPathParts[1]);
-  }
-
-  private static boolean isRpcCall(HttpServletRequest httpRequest) {
-    return httpRequest.getRequestURI().indexOf("/rpc/") >= 0;
   }
 
   @Override
