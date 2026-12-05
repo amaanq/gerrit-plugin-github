@@ -235,10 +235,11 @@ public class InitGitHub implements InitStep {
     }
   }
 
+  /** Returns the URL that Gerrit is assumed to be reached at, ending with a slash. */
   private String getAssumedCanonicalWebUrl() {
     String url = gerrit.get("canonicalWebUrl");
     if (url != null) {
-      return url;
+      return url.endsWith("/") ? url : url + "/";
     }
 
     String httpListen = httpd.get("listenUrl");
