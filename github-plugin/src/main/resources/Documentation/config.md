@@ -81,7 +81,10 @@ github.appPrivateKey
 
 github.appAccount
 :   User name of the Gerrit account that the GitHub App acts as in Gerrit, for example to import
-    pull requests notified by the webhook of the App, and to import repositories.
+    pull requests notified by the webhook of the App, and to import repositories. The account is
+    created when the plugin starts if it does not exist, as a member of the `Service Users` group.
+    It needs the `Create Project` capability to import repositories.
+    Default is `github-app`.
 
 github.webhookSecret
 :   The webhook secret of the GitHub App, to verify that webhook events are sent by GitHub.

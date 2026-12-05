@@ -237,13 +237,13 @@ of the GitHub App, which is sent by GitHub for every installation of the App.
     `https://your-gerrit-host.example/plugins/github-plugin/webhook`;
   * a webhook secret, which is required;
   * the "Pull request" event subscribed to.
-* Create the Gerrit account the App acts as in Gerrit, for example a service
-  user, and give it the permissions to create changes in the imported projects.
-* Edit `etc/gerrit.config` and `etc/secure.config` files in your `$gerrit_site`.
-  * Add the user name of the Gerrit account as `appAccount` entry in `github`
-    section of `etc/gerrit.config`.
+* Edit `etc/secure.config` in your `$gerrit_site`.
   * Add the webhook secret as `webhookSecret` entry in `github` section of
     `etc/secure.config`.
+
+Pull requests are imported as the Gerrit account `github-app`, which the plugin
+creates as a service user when it starts.  Another account can be configured as
+`appAccount` in the `github` section of `etc/gerrit.config`.
 
 ### Notes
 

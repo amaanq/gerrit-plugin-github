@@ -42,6 +42,7 @@ public class GitHubConfig extends GitHubOAuthConfig {
   private static final String CONF_PRIVATE_BASE_PROJECT = "privateBaseProject";
   private static final String CONF_WEBHOOK_SECRET = "webhookSecret";
   private static final String CONF_APP_ACCOUNT = "appAccount";
+  private static final String APP_ACCOUNT_DEFAULT = "github-app";
   private static final String CONF_APP_ID = "appId";
   private static final String CONF_APP_PRIVATE_KEY = "appPrivateKey";
   private static final String APP_PRIVATE_KEY_DEFAULT = "data/github-plugin/app.pem";
@@ -101,7 +102,9 @@ public class GitHubConfig extends GitHubOAuthConfig {
     publicBaseProject = config.getString(CONF_SECTION, null, CONF_PUBLIC_BASE_PROJECT);
     allProjectsName = allProjectsNameProvider.get().toString();
     webhookSecret = config.getString(CONF_SECTION, null, CONF_WEBHOOK_SECRET);
-    appAccount = config.getString(CONF_SECTION, null, CONF_APP_ACCOUNT);
+    appAccount =
+        MoreObjects.firstNonNull(
+            config.getString(CONF_SECTION, null, CONF_APP_ACCOUNT), APP_ACCOUNT_DEFAULT);
     appId = config.getLong(CONF_SECTION, null, CONF_APP_ID, 0);
     appPrivateKey =
         site.resolve(
