@@ -18,6 +18,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import java.io.IOException;
 import java.io.Serializable;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.Set;
 import javax.servlet.http.HttpServletRequest;
@@ -42,15 +43,26 @@ public class GitHubLogin implements Serializable {
     }
   }
 
-  private String accessToken;
+  private GitHubUserToken token;
+  private String username;
 
   private String state;
 
   private final GitHubOAuthConfig config;
   private final GitHubConnector gitHubConnector;
+  private final GitHubUserTokens userTokens;
 
-  public String getAccessToken() {
-    return accessToken;
+  /**
+   * Returns the token of the user, refreshed if it is about to expire.
+   *
+   * <p>The token is refreshed through the token stored for the user, rather than on its own, as
+   * refreshing a token makes its refresh token unusable, including the copy stored for the user.
+   */
+  public GitHubUserToken getToken() throws IOException {
+    if (token != null && username != null && token.needsRefresh(GitHubUserTokens.RENEWAL)) {
+      token = userTokens.get(username).orElse(token);
+    }
+    return token;
   }
 
   public GHMyself getMyself() throws IOException {
@@ -80,13 +92,15 @@ public class GitHubLogin implements Serializable {
   }
 
   @Inject
-  public GitHubLogin(GitHubOAuthConfig config, GitHubHttpConnector httpConnector) {
+  public GitHubLogin(
+      GitHubOAuthConfig config, GitHubHttpConnector httpConnector, GitHubUserTokens userTokens) {
     this.config = config;
+    this.userTokens = userTokens;
     this.gitHubConnector = httpConnector;
   }
 
   public boolean isLoggedIn() {
-    return accessToken != null;
+    return token != null;
   }
 
   public void login(HttpServletRequest request, HttpServletResponse response, OAuthProtocol oauth)
@@ -95,7 +109,9 @@ public class GitHubLogin implements Serializable {
     log.debug("Login " + this);
     if (OAuthProtocol.isOAuthFinal(request)) {
       log.debug("Login-FINAL " + this);
-      login(oauth.loginPhase2(request, response, state).accessToken);
+      token = GitHubUserToken.issued(oauth.loginPhase2(request, response, state), Instant.now());
+      username = getHub().getMyself().getLogin();
+      userTokens.save(username, token);
       this.state = ""; // Make sure state is used only once
 
       if (isLoggedIn()) {
@@ -109,27 +125,29 @@ public class GitHubLogin implements Serializable {
   }
 
   public void logout() {
-    accessToken = null;
+    token = null;
+    username = null;
   }
 
-  public GitHub login(String authAccessToken) throws IOException {
-    log.debug("Logging in using access token {}", authAccessToken);
-    this.accessToken = authAccessToken;
-    return getHub();
+  /** Logs in as a user with its stored token. */
+  public void login(String username, GitHubUserToken token) {
+    log.debug("Logging in as {} with its stored token", username);
+    this.username = username;
+    this.token = token;
   }
 
   @Override
   public String toString() {
-    return "GitHubLogin [token=" + accessToken + "]";
+    return "GitHubLogin [username=" + username + ", token=" + token + "]";
   }
 
   public GitHub getHub() throws IOException {
-    if (accessToken == null) {
+    if (!isLoggedIn()) {
       return null;
     }
     return new GitHubBuilder()
         .withEndpoint(config.gitHubApiUrl)
-        .withOAuthToken(accessToken)
+        .withOAuthToken(getToken().accessToken())
         .withConnector(gitHubConnector)
         .build();
   }

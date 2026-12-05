@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import javax.servlet.ServletRequest;
@@ -50,6 +51,11 @@ public class OAuthProtocol {
   public static class AccessToken {
     public String accessToken;
     public String tokenType;
+    public String refreshToken;
+
+    /** Seconds until the access token expires, or 0 if it does not. */
+    public long expiresIn;
+
     public String error;
     public String errorDescription;
     public String errorUri;
@@ -205,12 +211,26 @@ public class OAuthProtocol {
   }
 
   public AccessToken getAccessToken(OAuthVerifier code) throws IOException {
+    return requestAccessToken(new BasicNameValuePair("code", code.getValue()));
+  }
+
+  /**
+   * Gets a new access token for the user of an expiring one, with its refresh token, which can no
+   * longer be used afterwards.
+   */
+  public AccessToken refreshAccessToken(String refreshToken) throws IOException {
+    return requestAccessToken(
+        new BasicNameValuePair("grant_type", "refresh_token"),
+        new BasicNameValuePair("refresh_token", refreshToken));
+  }
+
+  private AccessToken requestAccessToken(NameValuePair... grant) throws IOException {
     HttpPost post = new HttpPost(config.gitHubOAuthAccessTokenUrl);
     post.setHeader("Accept", "application/json");
     List<NameValuePair> nvps = new ArrayList<>();
     nvps.add(new BasicNameValuePair("client_id", config.gitHubClientId));
     nvps.add(new BasicNameValuePair("client_secret", config.gitHubClientSecret));
-    nvps.add(new BasicNameValuePair("code", code.getValue()));
+    nvps.addAll(Arrays.asList(grant));
     post.setEntity(new UrlEncodedFormEntity(nvps, Charsets.UTF_8));
 
     HttpResponse postResponse = httpProvider.get().execute(post);

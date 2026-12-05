@@ -37,7 +37,7 @@ public class OAuthWebFilter implements Filter {
   private final GitHubOAuthConfig config;
   private final ScopedProvider<GitHubLogin> loginProvider;
   private final OAuthProtocol oauth;
-  private final OAuthTokenCipher oAuthTokenCipher;
+  private final GitHubUserTokens userTokens;
 
   @Inject
   public OAuthWebFilter(
@@ -46,11 +46,11 @@ public class OAuthWebFilter implements Filter {
       // We need to explicitly tell Guice the correct implementation
       // as this filter is instantiated with a standard Gerrit WebModule
       GitHubLogin.Provider loginProvider,
-      OAuthTokenCipher oAuthTokenCipher) {
+      GitHubUserTokens userTokens) {
     this.config = config;
     this.oauth = oauth;
     this.loginProvider = loginProvider;
-    this.oAuthTokenCipher = oAuthTokenCipher;
+    this.userTokens = userTokens;
   }
 
   @Override
@@ -77,14 +77,13 @@ public class OAuthWebFilter implements Filter {
         }
 
         if (ghLogin != null && ghLogin.isLoggedIn()) {
-          String hashedToken = oAuthTokenCipher.encrypt(ghLogin.getAccessToken());
           httpRequest =
               new AuthenticatedHttpRequest(
                   httpRequest,
                   config.httpHeader,
                   ghLogin.getMyself().getLogin(),
                   config.oauthHttpHeader,
-                  GITHUB_EXT_ID + hashedToken);
+                  userTokens.toExternalIdKey(ghLogin.getToken()));
         }
 
         chain.doFilter(httpRequest, httpResponse);

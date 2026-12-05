@@ -16,15 +16,11 @@ package com.googlesource.gerrit.plugins.github.oauth;
 
 import com.google.gerrit.common.Nullable;
 import com.google.gerrit.server.IdentifiedUser;
-import com.google.gerrit.server.account.AccountCache;
-import com.google.gerrit.server.account.AccountState;
-import com.google.gerrit.server.account.externalids.ExternalId;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.Singleton;
-import com.googlesource.gerrit.plugins.github.oauth.OAuthProtocol.AccessToken;
 import java.io.IOException;
-import java.util.Collection;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,24 +28,19 @@ import org.slf4j.LoggerFactory;
 public class IdentifiedUserGitHubLoginProvider implements UserScopedProvider<GitHubLogin> {
   private static final Logger log =
       LoggerFactory.getLogger(IdentifiedUserGitHubLoginProvider.class);
-  public static final String EXTERNAL_ID_PREFIX =
-      ExternalId.SCHEME_EXTERNAL + ":" + OAuthWebFilter.GITHUB_EXT_ID;
 
   private final Provider<IdentifiedUser> userProvider;
-  private final AccountCache accountCache;
-  private final OAuthTokenCipher oAuthTokenCipher;
+  private final GitHubUserTokens userTokens;
   private final Provider<GitHubLogin> gitHubLoginProvider;
 
   @Inject
   public IdentifiedUserGitHubLoginProvider(
-      Provider<GitHubLogin> gitHubLoginaprovider,
+      Provider<GitHubLogin> gitHubLoginProvider,
       Provider<IdentifiedUser> identifiedUserProvider,
-      AccountCache accountCache,
-      OAuthTokenCipher oAuthTokenCipher) {
+      GitHubUserTokens userTokens) {
     this.userProvider = identifiedUserProvider;
-    this.accountCache = accountCache;
-    this.oAuthTokenCipher = oAuthTokenCipher;
-    this.gitHubLoginProvider = gitHubLoginaprovider;
+    this.userTokens = userTokens;
+    this.gitHubLoginProvider = gitHubLoginProvider;
   }
 
   @Override
@@ -62,30 +53,16 @@ public class IdentifiedUserGitHubLoginProvider implements UserScopedProvider<Git
   @Nullable
   public GitHubLogin get(String username) {
     try {
-      AccessToken accessToken = newAccessTokenFromUser(username);
-      if (accessToken != null) {
-        GitHubLogin login = gitHubLoginProvider.get();
-        login.login(accessToken.accessToken);
-        return login;
+      Optional<GitHubUserToken> token = userTokens.get(username);
+      if (token.isEmpty()) {
+        return null;
       }
-      return null;
+      GitHubLogin login = gitHubLoginProvider.get();
+      login.login(username, token.get());
+      return login;
     } catch (IOException e) {
       log.error("Cannot login to GitHub as '" + username + "'", e);
       return null;
     }
-  }
-
-  private AccessToken newAccessTokenFromUser(String username) throws IOException {
-    AccountState account = accountCache.getByUsername(username).get();
-    Collection<ExternalId> externalIds = account.externalIds();
-    for (ExternalId accountExternalId : externalIds) {
-      String key = accountExternalId.key().get();
-      if (key.startsWith(EXTERNAL_ID_PREFIX)) {
-        String encryptedOauthToken = key.substring(EXTERNAL_ID_PREFIX.length());
-        String decryptedOauthToken = oAuthTokenCipher.decrypt(encryptedOauthToken);
-        return new AccessToken(decryptedOauthToken);
-      }
-    }
-    return null;
   }
 }
