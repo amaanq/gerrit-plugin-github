@@ -26,12 +26,15 @@ import java.io.IOException;
 import java.net.URL;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import org.eclipse.jgit.transport.CredentialsProvider;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
+import org.kohsuke.github.GHAppInstallation;
 import org.kohsuke.github.GHAppInstallationToken;
+import org.kohsuke.github.GHFileNotFoundException;
 import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
@@ -77,6 +80,30 @@ public class GitHubApp {
                         .getId();
                   }
                 });
+  }
+
+  /**
+   * Lists the repositories of an owner that the App is installed on, as the App.
+   *
+   * @param isUser whether the owner is a user, rather than an organization.
+   * @return the repositories, or none if the App is not installed on the owner.
+   */
+  public Iterable<GHRepository> listRepositories(String owner, boolean isUser, int pageSize)
+      throws IOException {
+    GHAppInstallation installation;
+    try {
+      installation =
+          isUser
+              ? appHub.getApp().getInstallationByUser(owner)
+              : appHub.getApp().getInstallationByOrganization(owner);
+    } catch (GHFileNotFoundException e) {
+      return List.of();
+    }
+    long installationId = installation.getId();
+    return newHub(() -> "token " + getInstallationToken(installationId, TOKEN_RENEWAL))
+        .getInstallation()
+        .listRepositories()
+        .withPageSize(pageSize);
   }
 
   /** Returns the GitHub API as the installation of the App that has access to a repository. */

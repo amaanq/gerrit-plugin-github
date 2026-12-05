@@ -23,16 +23,14 @@ import com.google.gson.JsonPrimitive;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
 import java.io.IOException;
+import java.util.Iterator;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
-import org.kohsuke.github.GHMyself.RepositoryListFilter;
-import org.kohsuke.github.GHOrganization;
 import org.kohsuke.github.GHRepository;
-import org.kohsuke.github.PagedIterable;
-import org.kohsuke.github.PagedIterator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -41,11 +39,14 @@ public class RepositoriesListController implements VelocityController {
   private static final Logger log = LoggerFactory.getLogger(RepositoriesListController.class);
   private final ProjectCache projects;
   private final GitHubConfig config;
+  private final GitHubApp gitHubApp;
 
   @Inject
-  public RepositoriesListController(final ProjectCache projects, final GitHubConfig config) {
+  public RepositoriesListController(
+      final ProjectCache projects, final GitHubConfig config, GitHubApp gitHubApp) {
     this.projects = projects;
     this.config = config;
+    this.gitHubApp = gitHubApp;
   }
 
   @Override
@@ -60,22 +61,30 @@ public class RepositoriesListController implements VelocityController {
 
     JsonArray jsonRepos = new JsonArray();
     int numRepos = 0;
-    PagedIterator<GHRepository> repoIter = getRepositories(hubLogin, organisation).iterator();
+    Iterator<GHRepository> repoIter =
+        gitHubApp
+            .listRepositories(
+                organisation,
+                organisation.equals(hubLogin.getMyself().getLogin()),
+                config.repositoryListPageSize)
+            .iterator();
 
     while (repoIter.hasNext() && numRepos < config.repositoryListLimit) {
-      GHRepository ghRepository = repoIter.next();
+      String projectName = repoIter.next().getFullName();
+      if (projects.get(Project.NameKey.parse(projectName)).isPresent()) {
+        continue;
+      }
+      // The repository as the user sees it, to tell its access to the repository.
+      GHRepository ghRepository = hubLogin.getHub().getRepository(projectName);
       if (ghRepository.hasPushAccess() && ghRepository.hasPullAccess()) {
         JsonObject repository = new JsonObject();
-        String projectName = organisation + "/" + ghRepository.getName();
-        if (!projects.get(Project.NameKey.parse(projectName)).isPresent()) {
-          repository.add("name", new JsonPrimitive(ghRepository.getName()));
-          repository.add("organisation", new JsonPrimitive(organisation));
-          repository.add(
-              "description", new JsonPrimitive(Strings.nullToEmpty(ghRepository.getDescription())));
-          repository.add("private", new JsonPrimitive(Boolean.valueOf(ghRepository.isPrivate())));
-          jsonRepos.add(repository);
-          numRepos++;
-        }
+        repository.add("name", new JsonPrimitive(ghRepository.getName()));
+        repository.add("organisation", new JsonPrimitive(organisation));
+        repository.add(
+            "description", new JsonPrimitive(Strings.nullToEmpty(ghRepository.getDescription())));
+        repository.add("private", new JsonPrimitive(Boolean.valueOf(ghRepository.isPrivate())));
+        jsonRepos.add(repository);
+        numRepos++;
       } else {
         log.warn(
             "Skipping repository {} because user {} has no push/pull access to it",
@@ -85,17 +94,5 @@ public class RepositoriesListController implements VelocityController {
     }
 
     resp.getWriter().println(jsonRepos.toString());
-  }
-
-  private PagedIterable<GHRepository> getRepositories(GitHubLogin hubLogin, String organisation)
-      throws IOException {
-    if (organisation.equals(hubLogin.getMyself().getLogin())) {
-      return hubLogin
-          .getMyself()
-          .listRepositories(config.repositoryListPageSize, RepositoryListFilter.OWNER);
-    }
-    GHOrganization ghOrganisation =
-        hubLogin.getMyself().getAllOrganizations().byLogin(organisation);
-    return ghOrganisation.listRepositories(config.repositoryListPageSize);
   }
 }
