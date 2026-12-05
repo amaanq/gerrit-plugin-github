@@ -125,7 +125,6 @@ public class GitHubApp {
     return hubs;
   }
 
-  /** Returns the GitHub API as the installation of the App that has access to a repository. */
   /** Returns the page of the App on GitHub, from which it is installed on repositories. */
   public URL getHtmlUrl() throws IOException {
     if (htmlUrl == null) {
@@ -134,6 +133,7 @@ public class GitHubApp {
     return htmlUrl;
   }
 
+  /** Returns the GitHub API as the installation of the App that has access to a repository. */
   public GitHub getHub(String repository) throws IOException {
     long installationId = getInstallationId(repository);
     return newHub(() -> "token " + getInstallationToken(installationId, TOKEN_RENEWAL));
