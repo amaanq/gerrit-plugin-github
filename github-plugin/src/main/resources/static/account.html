@@ -64,10 +64,10 @@
 
           <h5>Import GitHub SSH Public Keys</h5>
           <ul>
-            #foreach ( $key in $myself.publicVerifiedKeys )
+            #foreach ( $key in $myself.keys )
               #if ( $key.key.length() > 45 )
                 <li>
-                  <label for="$key.title" style="font-weight: bold;">$key.title :</label>
+                  <label for="key_check_$key.id" style="font-weight: bold;">github-$key.id :</label>
                   #set ( $trailStart = $key.key.length() - 10 )
                   <textarea class="keyvalue" rows="1" cols="80" readonly="readonly">$key.key.substring(1,35) ... $key.key.substring($trailStart).trim()</textarea>
                   <input class="keycheckbox" type="checkbox" name="key_check_$key.id" checked="checked" />

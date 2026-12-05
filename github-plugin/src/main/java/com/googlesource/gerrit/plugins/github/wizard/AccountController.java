@@ -54,7 +54,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.eclipse.jgit.errors.ConfigInvalidException;
 import org.kohsuke.github.GHKey;
 import org.kohsuke.github.GHMyself;
-import org.kohsuke.github.GHVerifiedKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -177,11 +176,13 @@ public class AccountController implements VelocityController {
   private void setAccoutPublicKeys(
       IdentifiedUser user, GitHubLogin hubLogin, HttpServletRequest req) throws IOException {
     GHMyself myself = hubLogin.getMyself();
-    List<GHVerifiedKey> githubKeys = myself.getPublicVerifiedKeys();
+    // The public keys of the user, which do not need permission to read, unlike the keys of the
+    // authenticated user, but have no title.
+    List<GHKey> githubKeys = myself.getKeys();
     HashSet<String> gerritKeys = Sets.newHashSet(getCurrentGerritSshKeys(user));
     for (GHKey ghKey : githubKeys) {
       String sshKeyCheckedParam = "key_check_" + ghKey.getId();
-      String sshKeyWithLabel = ghKey.getKey() + " " + ghKey.getTitle();
+      String sshKeyWithLabel = ghKey.getKey() + " github-" + ghKey.getId();
       String checked = req.getParameter(sshKeyCheckedParam);
       if (checked != null
           && checked.equalsIgnoreCase("on")

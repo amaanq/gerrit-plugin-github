@@ -59,6 +59,11 @@ public class GitHubMyselfWrapper extends GHMyself {
   }
 
   @Override
+  public List<GHKey> getKeys() throws IOException {
+    return wrapped.getKeys();
+  }
+
+  @Override
   public List<GHVerifiedKey> getPublicVerifiedKeys() throws IOException {
     return wrapped.getPublicVerifiedKeys();
   }
