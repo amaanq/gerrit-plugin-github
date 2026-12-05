@@ -188,4 +188,14 @@ public final class BotMessages {
 
   /** Replaces the text of a comment that was deleted on GitHub. */
   public static final String GITHUB_DELETED = "*(deleted on GitHub)*";
+
+  // Shown to the user when Gerrit rejects a push.
+
+  /**
+   * Rejects a new patch set pushed on Gerrit to a change imported from a pull request: 1. the URL
+   * of the pull request.
+   */
+  public static final String IMPORTED_CHANGE_REJECTED =
+      "This change is imported from the GitHub pull request %1$s.  Edits to changes originating"
+          + " from GitHub must be pushed to the pull request instead.";
 }

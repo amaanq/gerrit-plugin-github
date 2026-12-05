@@ -68,6 +68,25 @@ public class PullRequestLinks {
   }
 
   /**
+   * Returns the URL of the pull request that the change with the given key in a project is imported
+   * from, read from the change alone without asking GitHub, if such a change exists and links to
+   * one.
+   */
+  public Optional<String> importedPullRequestUrlOf(Project.NameKey project, Change.Key key)
+      throws IOException {
+    for (ChangeData change : queryProvider.get().byKey(key)) {
+      if (!change.project().equals(project)) {
+        continue;
+      }
+      Optional<String> url = pullRequestUrlOf(project, change.getId());
+      if (url.isPresent()) {
+        return url;
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
    * Returns the URL of the pull request that a change links to through the GitHub-Pull-Request
    * footer of its current patch set, if any.
    */

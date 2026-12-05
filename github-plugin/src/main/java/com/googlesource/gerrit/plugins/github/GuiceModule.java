@@ -24,6 +24,7 @@ import com.google.gerrit.extensions.webui.TopMenu;
 import com.google.gerrit.lifecycle.LifecycleModule;
 import com.google.gerrit.server.account.GroupBackend;
 import com.google.gerrit.server.events.EventListener;
+import com.google.gerrit.server.git.validators.CommitValidationListener;
 import com.google.gerrit.server.project.ProjectResource;
 import com.google.gson.Gson;
 import com.google.inject.AbstractModule;
@@ -31,6 +32,7 @@ import com.google.inject.Scopes;
 import com.google.inject.assistedinject.FactoryModuleBuilder;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.comments.GerritCommentExporter;
+import com.googlesource.gerrit.plugins.github.git.ImportedChangeValidator;
 import com.googlesource.gerrit.plugins.github.git.PullRequestUpdater;
 import com.googlesource.gerrit.plugins.github.git.ReplicationCredentialsRefresher;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupBackend;
@@ -65,6 +67,7 @@ public class GuiceModule extends AbstractModule {
     DynamicSet.bind(binder(), ChangeAbandonedListener.class).to(PullRequestUpdater.class);
     DynamicSet.bind(binder(), ChangeRestoredListener.class).to(PullRequestUpdater.class);
     DynamicSet.bind(binder(), CommentAddedListener.class).to(GerritCommentExporter.class);
+    DynamicSet.bind(binder(), CommitValidationListener.class).to(ImportedChangeValidator.class);
 
     install(new FactoryModuleBuilder().build(GitHubOrganisationGroup.Factory.class));
     install(new FactoryModuleBuilder().build(GitHubGroupMembership.Factory.class));
