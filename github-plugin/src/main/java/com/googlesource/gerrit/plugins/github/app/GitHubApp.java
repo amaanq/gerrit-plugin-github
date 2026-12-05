@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import org.eclipse.jgit.transport.CredentialsProvider;
@@ -36,6 +37,7 @@ import org.kohsuke.github.GHAppInstallation;
 import org.kohsuke.github.GHAppInstallationToken;
 import org.kohsuke.github.GHFileNotFoundException;
 import org.kohsuke.github.GHRepository;
+import org.kohsuke.github.GHTargetType;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
 import org.kohsuke.github.authorization.AuthorizationProvider;
@@ -104,6 +106,23 @@ public class GitHubApp {
         .getInstallation()
         .listRepositories()
         .withPageSize(pageSize);
+  }
+
+  /**
+   * Returns the GitHub API as each installation of the App on an organization, by login of the
+   * organization.
+   */
+  public Map<String, GitHub> getOrganisationHubs() throws IOException {
+    Map<String, GitHub> hubs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    for (GHAppInstallation installation : appHub.getApp().listInstallations()) {
+      if (installation.getTargetType() == GHTargetType.ORGANIZATION) {
+        long installationId = installation.getId();
+        hubs.put(
+            installation.getAccount().getLogin(),
+            newHub(() -> "token " + getInstallationToken(installationId, TOKEN_RENEWAL)));
+      }
+    }
+    return hubs;
   }
 
   /** Returns the GitHub API as the installation of the App that has access to a repository. */

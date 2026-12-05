@@ -163,7 +163,7 @@ public class GitHubUserTokens {
     }
   }
 
-  static Optional<ExternalId> findExternalId(AccountState account) {
+  public static Optional<ExternalId> findExternalId(AccountState account) {
     return account.externalIds().stream()
         .filter(id -> id.key().get().startsWith(EXTERNAL_ID_PREFIX))
         .findFirst();

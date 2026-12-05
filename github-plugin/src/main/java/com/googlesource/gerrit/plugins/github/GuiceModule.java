@@ -27,7 +27,6 @@ import com.google.gerrit.server.project.ProjectResource;
 import com.google.gson.Gson;
 import com.google.inject.AbstractModule;
 import com.google.inject.Scopes;
-import com.google.inject.TypeLiteral;
 import com.google.inject.assistedinject.FactoryModuleBuilder;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.git.PullRequestUpdater;
@@ -36,9 +35,6 @@ import com.googlesource.gerrit.plugins.github.group.GitHubGroupBackend;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupMembership;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupsCache;
 import com.googlesource.gerrit.plugins.github.group.GitHubOrganisationGroup;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.IdentifiedUserGitHubLoginProvider;
-import com.googlesource.gerrit.plugins.github.oauth.UserScopedProvider;
 import com.googlesource.gerrit.plugins.github.replication.GerritGsonProvider;
 import com.googlesource.gerrit.plugins.github.replication.ListProjectReplicationStatus;
 import com.googlesource.gerrit.plugins.github.replication.ReplicationStatusFlatFile;
@@ -49,8 +45,6 @@ public class GuiceModule extends AbstractModule {
 
   @Override
   protected void configure() {
-    bind(new TypeLiteral<UserScopedProvider<GitHubLogin>>() {})
-        .to(IdentifiedUserGitHubLoginProvider.class);
 
     install(GitHubGroupsCache.module());
     install(

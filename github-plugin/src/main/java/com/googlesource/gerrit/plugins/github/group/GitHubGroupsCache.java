@@ -22,6 +22,7 @@ import com.google.common.cache.CacheLoader;
 import com.google.common.cache.LoadingCache;
 import com.google.common.collect.ImmutableSet;
 import com.google.gerrit.entities.AccountGroup.UUID;
+import com.google.gerrit.server.account.AccountCache;
 import com.google.gerrit.server.cache.CacheModule;
 import com.google.inject.Inject;
 import com.google.inject.Module;
@@ -29,18 +30,19 @@ import com.google.inject.Provider;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.google.inject.name.Names;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.groups.OrganizationStructure;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.UserScopedProvider;
-import java.io.FileNotFoundException;
-import java.io.IOException;
+import com.googlesource.gerrit.plugins.github.oauth.GitHubUserTokens;
 import java.time.Duration;
 import java.util.Collections;
-import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import org.kohsuke.github.GHFileNotFoundException;
+import org.kohsuke.github.GHOrganization;
 import org.kohsuke.github.GHTeam;
+import org.kohsuke.github.GHUser;
+import org.kohsuke.github.GitHub;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,56 +53,60 @@ public class GitHubGroupsCache {
   protected static final long GROUPS_CACHE_TTL_MINS = 60;
   public static final String EVERYONE_TEAM_NAME = "Everyone";
 
+  /**
+   * Loads the organizations and teams of a user as the GitHub App, which can only tell the members
+   * of the organizations it is installed on.
+   *
+   * <p>Only accounts that signed in with GitHub belong to organizations and teams, as other
+   * accounts may share their user name with an unrelated GitHub user.
+   */
   public static class OrganisationLoader extends CacheLoader<String, OrganizationStructure> {
     private static final Logger logger = LoggerFactory.getLogger(OrganisationLoader.class);
-    private final UserScopedProvider<GitHubLogin> ghLoginProvider;
+    private final GitHubApp gitHubApp;
+    private final AccountCache accountCache;
 
     @Inject
-    public OrganisationLoader(UserScopedProvider<GitHubLogin> ghLoginProvider) {
-      this.ghLoginProvider = ghLoginProvider;
+    public OrganisationLoader(GitHubApp gitHubApp, AccountCache accountCache) {
+      this.gitHubApp = gitHubApp;
+      this.accountCache = accountCache;
     }
 
     @Override
     public OrganizationStructure load(String username) throws Exception {
       OrganizationStructure orgsTeams = new OrganizationStructure();
-      GitHubLogin ghLogin = ghLoginProvider.get(username);
-      if (ghLogin == null) {
-        logger.warn("Cannot login to GitHub on behalf of '{}'", username);
+      if (accountCache
+          .getByUsername(username)
+          .flatMap(GitHubUserTokens::findExternalId)
+          .isEmpty()) {
+        logger.debug(
+            "'{}' did not sign in with GitHub: not a member of any organization", username);
         return orgsTeams;
       }
 
-      try {
-        loadOrganisationsAndTeams(username, orgsTeams, ghLogin);
-      } catch (FileNotFoundException teamsNotFound) {
-        logger.info(
-            "Cannot access teams for user '{}': falling back to list of public organisations",
-            username);
-        loadOrganisations(username, orgsTeams, ghLogin);
+      for (Entry<String, GitHub> installation : gitHubApp.getOrganisationHubs().entrySet()) {
+        String orgName = installation.getKey();
+        GitHub hub = installation.getValue();
+        GHUser user;
+        try {
+          user = hub.getUser(username);
+        } catch (GHFileNotFoundException e) {
+          logger.debug("'{}' is not a GitHub user", username);
+          return orgsTeams;
+        }
+        GHOrganization organisation = hub.getOrganization(orgName);
+        if (!organisation.hasMember(user)) {
+          continue;
+        }
+        orgsTeams.put(orgName, EVERYONE_TEAM_NAME);
+        for (GHTeam team : organisation.listTeams()) {
+          if (team.hasMember(user)) {
+            orgsTeams.put(orgName, team.getName());
+          }
+        }
       }
 
       logger.debug("GitHub user '{}' belongs to: {}", username, orgsTeams);
       return orgsTeams;
-    }
-
-    private void loadOrganisationsAndTeams(
-        String username, OrganizationStructure orgsTeams, GitHubLogin ghLogin) throws IOException {
-      logger.debug("Getting list of organisations/teams for user '{}'", username);
-      Map<String, Set<GHTeam>> myOrganisationsLogins = ghLogin.getHub().getMyTeams();
-      for (Entry<String, Set<GHTeam>> teamsOrg : myOrganisationsLogins.entrySet()) {
-        orgsTeams.put(teamsOrg.getKey(), EVERYONE_TEAM_NAME);
-        for (GHTeam team : teamsOrg.getValue()) {
-          orgsTeams.put(teamsOrg.getKey(), team.getName());
-        }
-      }
-    }
-
-    private void loadOrganisations(
-        String username, OrganizationStructure orgsTeams, GitHubLogin ghLogin) throws IOException {
-      logger.debug("Getting list of public organisations for user '{}'", username);
-      Set<String> organisations = ghLogin.getMyOrganisationsLogins(username);
-      for (String org : organisations) {
-        orgsTeams.put(org, EVERYONE_TEAM_NAME);
-      }
     }
   }
 
@@ -131,7 +137,8 @@ public class GitHubGroupsCache {
     this.usernameProvider = usernameProvider;
   }
 
-  Set<String> getOrganizationsForUser(String username) {
+  /** Returns the GitHub organizations of a user that the GitHub App is installed on. */
+  public Set<String> getOrganizationsForUser(String username) {
     try {
       return orgTeamsByUsername.get(username).keySet();
     } catch (ExecutionException e) {

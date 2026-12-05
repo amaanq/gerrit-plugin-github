@@ -19,14 +19,11 @@ import com.google.inject.Singleton;
 import java.io.IOException;
 import java.io.Serializable;
 import java.time.Instant;
-import java.util.Collections;
-import java.util.Set;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.kohsuke.github.GHMyself;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
-import org.kohsuke.github.HttpException;
 import org.kohsuke.github.connector.GitHubConnector;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -70,25 +67,6 @@ public class GitHubLogin implements Serializable {
       return new GitHubMyselfWrapper(getHub().getMyself());
     }
     return null;
-  }
-
-  public Set<String> getMyOrganisationsLogins(String username) throws IOException {
-    if (isLoggedIn()) {
-      try {
-        return getHub().getMyOrganizations().keySet();
-      } catch (HttpException httpException) {
-        if (!httpException.getMessage().contains("You need at least")) {
-          throw httpException;
-        }
-        log.info(
-            "Cannot access organizations for user '{}': falling back to list of public"
-                + " organisations",
-            username);
-
-        return getHub().getUserPublicOrganizations(username).keySet();
-      }
-    }
-    return Collections.emptySet();
   }
 
   @Inject
