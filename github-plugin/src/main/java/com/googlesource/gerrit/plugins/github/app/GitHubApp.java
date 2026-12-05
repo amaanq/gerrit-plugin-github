@@ -38,6 +38,7 @@ import org.kohsuke.github.GHAppInstallationToken;
 import org.kohsuke.github.GHFileNotFoundException;
 import org.kohsuke.github.GHRepository;
 import org.kohsuke.github.GHTargetType;
+import org.kohsuke.github.GHUser;
 import org.kohsuke.github.GitHub;
 import org.kohsuke.github.GitHubBuilder;
 import org.kohsuke.github.authorization.AuthorizationProvider;
@@ -62,6 +63,7 @@ public class GitHubApp {
   private final LoadingCache<String, Long> installationIdByRepository;
   private final Map<Long, GHAppInstallationToken> tokenByInstallationId = new ConcurrentHashMap<>();
   private volatile URL htmlUrl;
+  private volatile String slug;
 
   @Inject
   GitHubApp(GitHubConfig config, GitHubHttpConnector connector) throws IOException {
@@ -131,6 +133,14 @@ public class GitHubApp {
       htmlUrl = appHub.getApp().getHtmlUrl();
     }
     return htmlUrl;
+  }
+
+  /** Returns whether a GitHub user is the App itself, as the author of comments for example. */
+  public boolean isApp(GHUser user) throws IOException {
+    if (slug == null) {
+      slug = appHub.getApp().getSlug();
+    }
+    return "Bot".equals(user.getType()) && (slug + "[bot]").equals(user.getLogin());
   }
 
   /** Returns the GitHub API as the installation of the App that has access to a repository. */

@@ -49,6 +49,21 @@ public class GitHubUser {
         gitHubUser != null ? Strings.emptyToNull(gitHubUser.getName()) : null);
   }
 
+  private GitHubUser(String login, String name, String email) {
+    this.login = login;
+    this.name = name;
+    this.email = email;
+  }
+
+  /**
+   * Returns a GitHub user as known on GitHub alone, whose name and email address are only known if
+   * the user made them public.
+   */
+  public static GitHubUser of(GHUser gitHubUser) throws IOException {
+    return new GitHubUser(
+        gitHubUser.getLogin(), initFullName(gitHubUser).orNull(), initEmail(gitHubUser).orNull());
+  }
+
   public static GitHubUser from(GHUser gitHubUser, PersonIdent author) throws IOException {
     return new GitHubUser(gitHubUser, author);
   }

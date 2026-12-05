@@ -18,7 +18,10 @@ import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.server.git.GitRepositoryManager;
 import com.google.gerrit.server.notedb.ChangeNotes;
+import com.google.gerrit.server.query.change.ChangeData;
+import com.google.gerrit.server.query.change.InternalChangeQuery;
 import com.google.inject.Inject;
+import com.google.inject.Provider;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import java.io.IOException;
@@ -44,15 +47,26 @@ public class PullRequestLinks {
   private final GitHubApp gitHubApp;
   private final GitRepositoryManager repoManager;
   private final ChangeNotes.Factory changeNotesFactory;
+  private final Provider<InternalChangeQuery> queryProvider;
 
   @Inject
   PullRequestLinks(
       GitHubApp gitHubApp,
       GitRepositoryManager repoManager,
-      ChangeNotes.Factory changeNotesFactory) {
+      ChangeNotes.Factory changeNotesFactory,
+      Provider<InternalChangeQuery> queryProvider) {
     this.gitHubApp = gitHubApp;
     this.repoManager = repoManager;
     this.changeNotesFactory = changeNotesFactory;
+    this.queryProvider = queryProvider;
+  }
+
+  /** Returns the change that a pull request is imported as in a project, if it was imported. */
+  public Optional<Change.Id> changeOf(Project.NameKey project, GHPullRequest pr) {
+    return queryProvider.get().byKey(PullRequestChangeKey.of(pr)).stream()
+        .filter(change -> change.project().equals(project))
+        .map(ChangeData::getId)
+        .findFirst();
   }
 
   /**
