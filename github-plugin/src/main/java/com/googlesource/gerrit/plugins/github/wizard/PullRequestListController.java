@@ -31,8 +31,8 @@ import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.text.SimpleDateFormat;
@@ -45,6 +45,7 @@ import javax.servlet.http.HttpServletResponse;
 import org.eclipse.jgit.errors.IncorrectObjectTypeException;
 import org.eclipse.jgit.lib.Repository;
 import org.kohsuke.github.GHIssueState;
+import org.kohsuke.github.GHPermissionType;
 import org.kohsuke.github.GHPullRequest;
 import org.kohsuke.github.GHPullRequestCommitDetail;
 import org.kohsuke.github.GHRepository;
@@ -61,6 +62,7 @@ public class PullRequestListController implements VelocityController {
   private final GitRepositoryManager repoMgr;
   private final Provider<ChangeQueryProcessor> qp;
   private final ChangeQueryBuilder changeQuery;
+  private final GitHubApp gitHubApp;
 
   @Inject
   public PullRequestListController(
@@ -68,12 +70,14 @@ public class PullRequestListController implements VelocityController {
       GitRepositoryManager repoMgr,
       GitHubConfig config,
       Provider<ChangeQueryProcessor> qp,
-      ChangeQueryBuilder changeQuery) {
+      ChangeQueryBuilder changeQuery,
+      GitHubApp gitHubApp) {
     this.projectsCache = projectsCache;
     this.repoMgr = repoMgr;
     this.config = config;
     this.qp = qp;
     this.changeQuery = changeQuery;
+    this.gitHubApp = gitHubApp;
   }
 
   @Override
@@ -133,7 +137,8 @@ public class PullRequestListController implements VelocityController {
     for (NameKey gerritRepoName : repos) {
       try (Repository gitRepo = repoMgr.openRepository(gerritRepoName)) {
         String ghRepoName = gerritRepoName.get().split("/")[1];
-        Optional<GHRepository> githubRepo = getGHRepository(login, gerritRepoName);
+        Optional<GHRepository> githubRepo =
+            getGHRepository(login.getMyself().getLogin(), gerritRepoName);
         if (githubRepo.isPresent()) {
           numPullRequests =
               collectPullRequestsFromGitHubRepository(
@@ -172,12 +177,20 @@ public class PullRequestListController implements VelocityController {
     return count;
   }
 
-  private Optional<GHRepository> getGHRepository(GitHubLogin login, NameKey gerritRepoName)
-      throws IOException {
+  /**
+   * Returns the repository on GitHub as the GitHub App, if the user can see it.
+   *
+   * @param login the GitHub login of the user.
+   */
+  private Optional<GHRepository> getGHRepository(String login, NameKey gerritRepoName) {
     try {
-      return Optional.of(login.getHub().getRepository(gerritRepoName.get()));
-    } catch (FileNotFoundException e) {
-      LOG.debug("GitHub repository {} cannot be found", gerritRepoName.get());
+      GHRepository repository = gitHubApp.getRepository(gerritRepoName.get());
+      if (repository.getPermission(login) == GHPermissionType.NONE) {
+        return Optional.absent();
+      }
+      return Optional.of(repository);
+    } catch (IOException e) {
+      LOG.debug("GitHub repository {} cannot be found", gerritRepoName.get(), e);
       return Optional.absent();
     }
   }

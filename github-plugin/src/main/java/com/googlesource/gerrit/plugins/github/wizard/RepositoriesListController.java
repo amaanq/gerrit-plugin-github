@@ -34,6 +34,7 @@ import java.util.Iterator;
 import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import org.kohsuke.github.GHPermissionType;
 import org.kohsuke.github.GHRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -80,22 +81,20 @@ public class RepositoriesListController implements VelocityController {
 
     JsonArray jsonRepos = new JsonArray();
     int numRepos = 0;
+    String login = hubLogin.getMyself().getLogin();
     Iterator<GHRepository> repoIter =
         gitHubApp
             .listRepositories(
-                organisation,
-                organisation.equals(hubLogin.getMyself().getLogin()),
-                config.repositoryListPageSize)
+                organisation, organisation.equals(login), config.repositoryListPageSize)
             .iterator();
 
     while (repoIter.hasNext() && numRepos < config.repositoryListLimit) {
-      String projectName = repoIter.next().getFullName();
+      GHRepository ghRepository = repoIter.next();
+      String projectName = ghRepository.getFullName();
       if (projects.get(Project.NameKey.parse(projectName)).isPresent()) {
         continue;
       }
-      // The repository as the user sees it, to tell its access to the repository.
-      GHRepository ghRepository = hubLogin.getHub().getRepository(projectName);
-      if (ghRepository.hasPushAccess() && ghRepository.hasPullAccess()) {
+      if (canPush(ghRepository.getPermission(login))) {
         JsonObject repository = new JsonObject();
         repository.add("name", new JsonPrimitive(ghRepository.getName()));
         repository.add("organisation", new JsonPrimitive(organisation));
@@ -113,5 +112,9 @@ public class RepositoriesListController implements VelocityController {
     }
 
     resp.getWriter().println(jsonRepos.toString());
+  }
+
+  private static boolean canPush(GHPermissionType permission) {
+    return permission == GHPermissionType.ADMIN || permission == GHPermissionType.WRITE;
   }
 }
