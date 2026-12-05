@@ -16,6 +16,9 @@ package com.googlesource.gerrit.plugins.github.comments;
 
 import static com.google.common.truth.Truth.assertThat;
 
+import com.google.gerrit.extensions.common.ApprovalInfo;
+import java.time.Instant;
+import java.util.Map;
 import org.junit.Test;
 
 public class GerritCommentExporterTest {
@@ -40,5 +43,39 @@ public class GerritCommentExporterTest {
   public void textOfMessageKeepsItsParagraphs() {
     assertThat(GerritCommentExporter.textOf("Patch Set 1:\n\nFirst.\n\nSecond."))
         .isEqualTo("First.\n\nSecond.");
+  }
+
+  @Test
+  public void voteIsChangedWhenItHadAPreviousValue() {
+    assertThat(
+            GerritCommentExporter.changedVoteOf(
+                Map.of("Code-Review", approval(0)), Map.of("Code-Review", approval(2))))
+        .hasValue(2);
+    assertThat(
+            GerritCommentExporter.changedVoteOf(
+                Map.of("Code-Review", approval(1)), Map.of("Code-Review", approval(0))))
+        .hasValue(0);
+  }
+
+  @Test
+  public void voteIsNotChangedWhenItsPreviousValueIsNull() {
+    assertThat(
+            GerritCommentExporter.changedVoteOf(
+                Map.of("Code-Review", approval(null)), Map.of("Code-Review", approval(1))))
+        .isEmpty();
+  }
+
+  @Test
+  public void voteIsNotChangedWithoutPreviousVotes() {
+    assertThat(GerritCommentExporter.changedVoteOf(null, Map.of("Code-Review", approval(1))))
+        .isEmpty();
+    assertThat(
+            GerritCommentExporter.changedVoteOf(
+                Map.of("Verified", approval(0)), Map.of("Code-Review", approval(1))))
+        .isEmpty();
+  }
+
+  private static ApprovalInfo approval(Integer value) {
+    return new ApprovalInfo(1000001, value, null, null, Instant.EPOCH);
   }
 }

@@ -16,7 +16,9 @@ package com.googlesource.gerrit.plugins.github.comments;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Splitter;
+import com.google.gerrit.common.Nullable;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.ChangeMessage;
@@ -24,6 +26,7 @@ import com.google.gerrit.entities.HumanComment;
 import com.google.gerrit.entities.Patch;
 import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
+import com.google.gerrit.extensions.common.ApprovalInfo;
 import com.google.gerrit.extensions.events.CommentAddedListener;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.gerrit.server.account.AccountCache;
@@ -40,6 +43,7 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppApi.GitHubApiException;
 import com.googlesource.gerrit.plugins.github.git.GitHubAccounts;
 import com.googlesource.gerrit.plugins.github.git.PullRequestLinks;
 import java.io.IOException;
@@ -84,6 +88,7 @@ public class GerritCommentExporter implements CommentAddedListener {
   private static final Pattern PATCH_SET_HEADER = Pattern.compile("^Patch Set \\d+:[ ]?(.*)$");
   private static final Pattern COMMENT_COUNT =
       Pattern.compile("^\\(\\d+ (?:inline )?comments?\\)$");
+  private static final String CODE_REVIEW = "Code-Review";
   private static final int PAGE_SIZE = 100;
   private static final int MAX_FILE_PAGES = 30;
 
@@ -130,6 +135,7 @@ public class GerritCommentExporter implements CommentAddedListener {
     }
     Project.NameKey project = Project.nameKey(event.getChange().project);
     Change.Id change = Change.id(event.getChange()._number);
+    Optional<Integer> vote = changedVoteOf(event.getOldApprovals(), event.getApprovals());
     String metaRevId = event.getChange().metaRevId;
     if (metaRevId == null) {
       LOG.warn("Comments of change {} have no meta revision: not posting them on GitHub", change);
@@ -143,11 +149,28 @@ public class GerritCommentExporter implements CommentAddedListener {
             .submit(
                 () -> {
                   try {
-                    export(project, change, author, ObjectId.fromString(metaRevId));
+                    export(project, change, author, vote, ObjectId.fromString(metaRevId));
                   } catch (Exception e) {
                     LOG.error("Cannot post comments of change {} on GitHub", change, e);
                   }
                 });
+  }
+
+  /**
+   * Returns the vote on Code-Review of a review, if it changed it.
+   *
+   * <p>Gerrit gives the previous vote of every label, which is null when the review did not change
+   * it, and 0 when there was none.
+   */
+  @VisibleForTesting
+  static Optional<Integer> changedVoteOf(
+      @Nullable Map<String, ApprovalInfo> oldApprovals, Map<String, ApprovalInfo> approvals) {
+    ApprovalInfo oldApproval = oldApprovals == null ? null : oldApprovals.get(CODE_REVIEW);
+    if (oldApproval == null || oldApproval.value == null) {
+      return Optional.empty();
+    }
+    ApprovalInfo approval = approvals.get(CODE_REVIEW);
+    return Optional.of(approval == null || approval.value == null ? 0 : approval.value);
   }
 
   private boolean isAppAccount(Account.Id account) {
@@ -159,13 +182,19 @@ public class GerritCommentExporter implements CommentAddedListener {
   }
 
   /**
-   * Posts the latest message of an author on a change, and its comments, on its pull request.
+   * Posts the latest message of an author on a change, and its comments, on its pull request, as an
+   * approval or a request for changes if it changed the vote of the author on Code-Review, which
+   * also dismisses the review that carried the previous vote.
    *
    * @param metaRevId the commit of the meta ref of the change that the review was written in, which
    *     the message of the review is named after.
    */
   private void export(
-      Project.NameKey project, Change.Id changeId, Account.Id author, ObjectId metaRevId)
+      Project.NameKey project,
+      Change.Id changeId,
+      Account.Id author,
+      Optional<Integer> vote,
+      ObjectId metaRevId)
       throws IOException {
     Optional<GHPullRequest> pr = pullRequestLinks.pullRequestOf(project, changeId);
     if (pr.isEmpty()) {
@@ -234,30 +263,63 @@ public class GerritCommentExporter implements CommentAddedListener {
       }
     }
 
+    Optional<Long> previousVoteReview = vote.flatMap(v -> links.voteReviewOf(author.get()));
+    if (previousVoteReview.isPresent()) {
+      dismiss(
+          repository,
+          number,
+          previousVoteReview.get(),
+          authorReference
+              + (vote.get() == 0 ? " removed their vote" : " changed their vote")
+              + " on [Gerrit]("
+              + changeUrl
+              + ").");
+    }
+    String event =
+        vote.map(v -> v > 0 ? "APPROVE" : v < 0 ? "REQUEST_CHANGES" : null).orElse("COMMENT");
+
     Map<String, Long> newLinks = new HashMap<>();
+    Optional<Long> voteReview = Optional.empty();
     String header = authorReference + " commented on [Gerrit](" + changeUrl + "):";
     String messageId = message.get().getKey().uuid();
-    if (!reviewComments.isEmpty()) {
+    if (!reviewComments.isEmpty() || !event.equals("COMMENT")) {
       JsonObject review = new JsonObject();
       review.addProperty("commit_id", head);
-      review.addProperty("event", "COMMENT");
+      review.addProperty("event", event);
       review.addProperty("body", SyncedComments.markFromGerrit(join(header, body), messageId));
       JsonArray reviewCommentArray = new JsonArray();
       reviewComments.values().forEach(reviewCommentArray::add);
       review.add("comments", reviewCommentArray);
-      long reviewId =
-          api.request(repository, "POST", pullPath(repository, number) + "/reviews", review)
-              .getAsJsonObject()
-              .get("id")
-              .getAsLong();
-      for (JsonElement posted :
+      JsonObject posted;
+      try {
+        posted =
+            api.request(repository, "POST", pullPath(repository, number) + "/reviews", review)
+                .getAsJsonObject();
+      } catch (GitHubApiException e) {
+        if (e.getStatus() != 422 || event.equals("COMMENT")) {
+          throw e;
+        }
+        // GitHub does not let the App approve or request changes on pull requests it opened.
+        LOG.info(
+            "Cannot {} pull request {} of {}: commenting instead", event, number, repository, e);
+        review.addProperty("event", "COMMENT");
+        posted =
+            api.request(repository, "POST", pullPath(repository, number) + "/reviews", review)
+                .getAsJsonObject();
+      }
+      long reviewId = posted.get("id").getAsLong();
+      String state = posted.get("state").getAsString();
+      if (state.equals("APPROVED") || state.equals("CHANGES_REQUESTED")) {
+        voteReview = Optional.of(reviewId);
+      }
+      for (JsonElement element :
           api.request(
                   repository,
                   "GET",
                   pullPath(repository, number) + "/reviews/" + reviewId + "/comments?per_page=100",
                   null)
               .getAsJsonArray()) {
-        JsonObject postedComment = posted.getAsJsonObject();
+        JsonObject postedComment = element.getAsJsonObject();
         SyncedComments.gerritIdOf(postedComment.get("body").getAsString())
             .ifPresent(uuid -> newLinks.put(uuid, postedComment.get("id").getAsLong()));
       }
@@ -290,8 +352,18 @@ public class GerritCommentExporter implements CommentAddedListener {
       newLinks.put(reply.key.uuid, id);
     }
 
-    if (!newLinks.isEmpty()) {
-      commentLinks.update(project, changeId, l -> newLinks.forEach(l::link));
+    Optional<Long> newVoteReview = voteReview;
+    if (!newLinks.isEmpty() || vote.isPresent()) {
+      commentLinks.update(
+          project,
+          changeId,
+          l -> {
+            newLinks.forEach(l::link);
+            if (vote.isPresent()) {
+              l.removeVoteReview(author.get());
+              newVoteReview.ifPresent(id -> l.setVoteReview(author.get(), id));
+            }
+          });
     }
   }
 
@@ -335,6 +407,27 @@ public class GerritCommentExporter implements CommentAddedListener {
       }
     }
     return uuids;
+  }
+
+  /** Dismisses a review on a pull request, unless it is already dismissed or is not a vote. */
+  private void dismiss(String repository, int number, long reviewId, String message)
+      throws IOException {
+    JsonObject dismissal = new JsonObject();
+    dismissal.addProperty("message", message);
+    dismissal.addProperty("event", "DISMISS");
+    try {
+      api.request(
+          repository,
+          "PUT",
+          pullPath(repository, number) + "/reviews/" + reviewId + "/dismissals",
+          dismissal);
+    } catch (GitHubApiException e) {
+      if (e.getStatus() != 422) {
+        throw e;
+      }
+      LOG.info(
+          "Cannot dismiss review {} of pull request {} of {}", reviewId, number, repository, e);
+    }
   }
 
   /**
