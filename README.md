@@ -247,6 +247,10 @@ have the `Create Project` capability in Gerrit.
 * Gerrit account of the GitHub App [github-app]: <confirm>
 * Gerrit OAuth implementation [http/?]: <http or oauth>
 
+Init also enables `gerrit.autoReload` in `etc/replication.config`, so that the
+replication plugin picks up the replication remotes that the plugin sets up for
+imported repositories without being reloaded.
+
 ### Receiving Pull Request events to automatically import
 
 Pull requests are imported as they are opened and updated through the webhook

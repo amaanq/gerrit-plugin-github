@@ -37,11 +37,14 @@ import com.google.gerrit.pgm.init.api.Section;
 import com.google.gerrit.server.config.SitePaths;
 import com.google.inject.Inject;
 import com.googlesource.gerrit.plugins.github.oauth.PasswordGenerator;
+import java.io.IOException;
 import java.net.URISyntaxException;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Optional;
+import org.eclipse.jgit.errors.ConfigInvalidException;
 import org.eclipse.jgit.storage.file.FileBasedConfig;
+import org.eclipse.jgit.util.FS;
 
 public class InitGitHub implements InitStep {
   private static final String GITHUB_URL = "https://github.com";
@@ -52,6 +55,7 @@ public class InitGitHub implements InitStep {
 
   private final String pluginName;
   private final Path sitePath;
+  private final Path replicationConfig;
   private final Path pluginData;
   private final ConsoleUI ui;
   private final Section auth;
@@ -70,6 +74,7 @@ public class InitGitHub implements InitStep {
       InitFlags flags) {
     this.pluginName = pluginName;
     this.sitePath = site.site_path;
+    this.replicationConfig = site.etc_dir.resolve("replication.config");
     this.pluginData = site.data_dir.resolve(pluginName);
     this.ui = ui;
     this.sections = sections;
@@ -147,6 +152,25 @@ public class InitGitHub implements InitStep {
     }
 
     setupGitHubOAuthTokenCipher();
+    setupReplicationAutoReload();
+  }
+
+  /**
+   * Makes the replication plugin reload its configuration when it changes, so that it uses the
+   * replication remotes that the plugin sets up for imported repositories right away.
+   */
+  private void setupReplicationAutoReload() throws IOException, ConfigInvalidException {
+    FileBasedConfig replication = new FileBasedConfig(replicationConfig.toFile(), FS.DETECTED);
+    replication.load();
+    if (replication.getString("gerrit", null, "autoReload") != null) {
+      return;
+    }
+    replication.setBoolean("gerrit", null, "autoReload", true);
+    replication.save();
+    ui.message(
+        "Enabled gerrit.autoReload in %s, so that the replication plugin uses the replication"
+            + " remotes of imported repositories right away\n",
+        replicationConfig);
   }
 
   private void setupGitHubOAuthTokenCipher() {
