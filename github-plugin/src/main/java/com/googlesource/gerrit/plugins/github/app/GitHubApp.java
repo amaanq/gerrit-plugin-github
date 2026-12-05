@@ -80,7 +80,7 @@ public class GitHubApp {
   /** Returns the GitHub API as the installation of the App that has access to a repository. */
   public GitHub getHub(String repository) throws IOException {
     long installationId = getInstallationId(repository);
-    return newHub(() -> "token " + getInstallationToken(installationId));
+    return newHub(() -> "token " + getInstallationToken(installationId, TOKEN_RENEWAL));
   }
 
   /** Returns a repository, as the installation of the App that has access to it. */
@@ -91,15 +91,18 @@ public class GitHubApp {
   /** Returns credentials to fetch from and push to a repository with Git. */
   public CredentialsProvider getCredentialsProvider(String repository) throws IOException {
     return new UsernamePasswordCredentialsProvider(
-        GIT_USERNAME, getInstallationToken(getInstallationId(repository)));
+        GIT_USERNAME, getInstallationToken(getInstallationId(repository), TOKEN_RENEWAL));
   }
 
   /**
-   * Returns a valid token of the installation that has access to a repository, for Git clients that
+   * Returns a token of the installation that has access to a repository, for Git clients that
    * cannot ask for a new token on their own, such as replication.
+   *
+   * @param minimumValidity how long the token must remain valid for at least.
    */
-  public String getInstallationToken(String repository) throws IOException {
-    return getInstallationToken(getInstallationId(repository));
+  public String getInstallationToken(String repository, Duration minimumValidity)
+      throws IOException {
+    return getInstallationToken(getInstallationId(repository), minimumValidity);
   }
 
   private long getInstallationId(String repository) throws IOException {
@@ -111,10 +114,11 @@ public class GitHubApp {
     }
   }
 
-  private String getInstallationToken(long installationId) throws IOException {
+  private String getInstallationToken(long installationId, Duration minimumValidity)
+      throws IOException {
     GHAppInstallationToken token = tokenByInstallationId.get(installationId);
     if (token == null
-        || token.getExpiresAt().toInstant().isBefore(Instant.now().plus(TOKEN_RENEWAL))) {
+        || token.getExpiresAt().toInstant().isBefore(Instant.now().plus(minimumValidity))) {
       token = appHub.getApp().getInstallationById(installationId).createToken().create();
       tokenByInstallationId.put(installationId, token);
     }

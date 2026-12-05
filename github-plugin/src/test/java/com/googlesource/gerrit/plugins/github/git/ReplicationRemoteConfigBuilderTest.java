@@ -14,21 +14,21 @@
 package com.googlesource.gerrit.plugins.github.git;
 
 import static com.google.common.truth.Truth.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.google.gerrit.extensions.registration.DynamicItem;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.replication.api.ReplicationRemotesApi;
 import org.eclipse.jgit.lib.Config;
 import org.junit.Test;
-import org.kohsuke.github.GHMyself;
 
 public class ReplicationRemoteConfigBuilderTest {
-  private final String repoName = "test-repo";
-  private final String username = "test-user";
-  private final String password = "myHighlySecretPassword";
+  private final String owner = "test-org";
+  private final String repoName = "test-org/test-repo";
+  private final String token = "myHighlySecretToken";
   private final String gitHubUrl = "htpps://github.com";
 
   @Test
@@ -36,29 +36,40 @@ public class ReplicationRemoteConfigBuilderTest {
     ReplicationRemoteConfigBuilder builder = newReplicationRemoteConfigBuilder();
     Config actual = builder.build(repoName);
 
-    assertThat(actual.getString("remote", username, "username")).isEqualTo(username);
-    assertThat(actual.getString("remote", username, "password")).isEqualTo(password);
-    assertThat(actual.getString("remote", username, "url")).isEqualTo(gitHubUrl + "/${name}.git");
-    assertThat(actual.getStringList("remote", username, "projects"))
+    assertThat(actual.getString("remote", owner, "username")).isEqualTo(GitHubApp.GIT_USERNAME);
+    assertThat(actual.getString("remote", owner, "password")).isEqualTo(token);
+    assertThat(actual.getString("remote", owner, "url")).isEqualTo(gitHubUrl + "/${name}.git");
+    assertThat(actual.getStringList("remote", owner, "projects"))
         .isEqualTo(new String[] {repoName});
-    assertThat(actual.getString("remote", username, "push")).isEqualTo("refs/*:refs/*");
+    assertThat(actual.getString("remote", owner, "push")).isEqualTo("refs/*:refs/*");
   }
 
   @Test
   public void shouldAppendProjectToConfig() throws Exception {
-    String prevProject = "imported-project";
+    String prevProject = "test-org/imported-project";
     Config currentConfig = new Config();
-    currentConfig.setString("remote", username, "projects", prevProject);
+    currentConfig.setString("remote", owner, "projects", prevProject);
 
     ReplicationRemoteConfigBuilder builder = newReplicationRemoteConfigBuilder(currentConfig);
     Config actual = builder.build(repoName);
 
-    assertThat(actual.getString("remote", username, "username")).isEqualTo(username);
-    assertThat(actual.getString("remote", username, "password")).isEqualTo(password);
-    assertThat(actual.getString("remote", username, "url")).isEqualTo(gitHubUrl + "/${name}.git");
-    assertThat(actual.getStringList("remote", username, "projects"))
+    assertThat(actual.getString("remote", owner, "username")).isEqualTo(GitHubApp.GIT_USERNAME);
+    assertThat(actual.getString("remote", owner, "password")).isEqualTo(token);
+    assertThat(actual.getString("remote", owner, "url")).isEqualTo(gitHubUrl + "/${name}.git");
+    assertThat(actual.getStringList("remote", owner, "projects"))
         .isEqualTo(new String[] {prevProject, repoName});
-    assertThat(actual.getString("remote", username, "push")).isEqualTo("refs/*:refs/*");
+    assertThat(actual.getString("remote", owner, "push")).isEqualTo("refs/*:refs/*");
+  }
+
+  @Test
+  public void shouldNotDuplicateProject() throws Exception {
+    Config currentConfig = new Config();
+    currentConfig.setString("remote", owner, "projects", repoName);
+
+    Config actual = newReplicationRemoteConfigBuilder(currentConfig).build(repoName);
+
+    assertThat(actual.getStringList("remote", owner, "projects"))
+        .isEqualTo(new String[] {repoName});
   }
 
   @Test
@@ -66,36 +77,31 @@ public class ReplicationRemoteConfigBuilderTest {
     Config currentConfig = new Config();
     String customPushRefSpec = "+refs/heads/myheads/*:refs/heads/myheads/*";
     String customUrl = "ssh://github@github.com/myuser/${name}.git";
-    currentConfig.setString("remote", username, "push", customPushRefSpec);
-    currentConfig.setString("remote", username, "url", customUrl);
+    currentConfig.setString("remote", owner, "push", customPushRefSpec);
+    currentConfig.setString("remote", owner, "url", customUrl);
 
     ReplicationRemoteConfigBuilder builder = newReplicationRemoteConfigBuilder(currentConfig);
     Config actual = builder.build(repoName);
 
-    assertThat(actual.getString("remote", username, "push")).isEqualTo(customPushRefSpec);
-    assertThat(actual.getString("remote", username, "url")).isEqualTo(customUrl);
+    assertThat(actual.getString("remote", owner, "push")).isEqualTo(customPushRefSpec);
+    assertThat(actual.getString("remote", owner, "url")).isEqualTo(customUrl);
   }
 
   private ReplicationRemoteConfigBuilder newReplicationRemoteConfigBuilder() throws Exception {
     return newReplicationRemoteConfigBuilder(new Config());
   }
 
+  @SuppressWarnings("unchecked")
   private ReplicationRemoteConfigBuilder newReplicationRemoteConfigBuilder(Config currentConfig)
       throws Exception {
-    GitHubLogin gitHubLoginMock = mock(GitHubLogin.class);
-    GHMyself ghMyselfMock = mock(GHMyself.class);
-    ScopedProvider<GitHubLogin> scopedProviderMock = mock(ScopedProvider.class);
+    GitHubApp gitHubAppMock = mock(GitHubApp.class);
     ReplicationRemotesApi replicationRemotesApi = mock(ReplicationRemotesApi.class);
     DynamicItem<ReplicationRemotesApi> replicationRemotesItem = mock(DynamicItem.class);
 
-    when(ghMyselfMock.getLogin()).thenReturn(username);
-    when(gitHubLoginMock.getMyself()).thenReturn(ghMyselfMock);
-    when(gitHubLoginMock.getAccessToken()).thenReturn(password);
-    when(scopedProviderMock.get()).thenReturn(gitHubLoginMock);
-    when(replicationRemotesApi.get(username)).thenReturn(currentConfig);
+    when(gitHubAppMock.getInstallationToken(eq(repoName), any())).thenReturn(token);
+    when(replicationRemotesApi.get(owner)).thenReturn(currentConfig);
     when(replicationRemotesItem.get()).thenReturn(replicationRemotesApi);
 
-    return new ReplicationRemoteConfigBuilder(
-        replicationRemotesItem, scopedProviderMock, gitHubUrl);
+    return new ReplicationRemoteConfigBuilder(replicationRemotesItem, gitHubAppMock, gitHubUrl);
   }
 }

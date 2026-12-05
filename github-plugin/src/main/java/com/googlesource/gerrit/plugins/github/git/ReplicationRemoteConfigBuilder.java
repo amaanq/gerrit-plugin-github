@@ -17,64 +17,68 @@ import com.google.common.base.Strings;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.inject.Inject;
 import com.googlesource.gerrit.plugins.github.GitHubURL;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.replication.api.ReplicationRemotesApi;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import org.eclipse.jgit.lib.Config;
 
+/**
+ * Builds the replication remote that a repository is replicated to GitHub with.
+ *
+ * <p>Repositories are replicated as the GitHub App, with one remote for each owner of repositories,
+ * as the App has one installation for each. The password of the remote is a token of the
+ * installation, which {@link ReplicationCredentialsRefresher} renews before it expires.
+ */
 class ReplicationRemoteConfigBuilder {
   private final String gitHubUrl;
-  private final String username;
-  private final String authToken;
+  private final GitHubApp gitHubApp;
   private final DynamicItem<ReplicationRemotesApi> replicationConfigItem;
 
   @Inject
   ReplicationRemoteConfigBuilder(
       DynamicItem<ReplicationRemotesApi> replicationRemotesItem,
-      ScopedProvider<GitHubLogin> ghLoginProvider,
-      @GitHubURL String gitHubUrl)
-      throws IOException {
+      GitHubApp gitHubApp,
+      @GitHubURL String gitHubUrl) {
     this.gitHubUrl = gitHubUrl;
+    this.gitHubApp = gitHubApp;
     this.replicationConfigItem = replicationRemotesItem;
-    GitHubLogin ghLogin = ghLoginProvider.get();
-    this.username = ghLogin.getMyself().getLogin();
-    this.authToken = ghLogin.getAccessToken();
   }
 
-  Config build(String repositoryName) {
-    Config remoteConfig = replicationConfigItem.get().get(username);
+  /**
+   * @param repositoryName the name of the repository, which is the same on Gerrit and on GitHub.
+   */
+  Config build(String repositoryName) throws IOException {
+    String remoteName = repositoryName.substring(0, repositoryName.indexOf('/'));
+    Config remoteConfig = replicationConfigItem.get().get(remoteName);
 
-    remoteConfig.setString("remote", username, "username", username);
-    remoteConfig.setString("remote", username, "password", authToken);
+    remoteConfig.setString("remote", remoteName, "username", GitHubApp.GIT_USERNAME);
+    remoteConfig.setString(
+        "remote",
+        remoteName,
+        "password",
+        gitHubApp.getInstallationToken(
+            repositoryName, ReplicationCredentialsRefresher.TOKEN_MINIMUM_VALIDITY));
 
-    setRemoteConfigIfNotSet(remoteConfig, "url", gitHubUrl + "/${name}.git");
+    setRemoteConfigIfNotSet(remoteConfig, remoteName, "url", gitHubUrl + "/${name}.git");
 
-    String[] existingProjects = getProjects();
-    List<String> projects = new ArrayList<>(List.of(existingProjects));
-    projects.add(repositoryName);
-
-    remoteConfig.setStringList("remote", username, "projects", projects);
-    setRemoteConfigIfNotSet(remoteConfig, "push", "refs/*:refs/*");
+    List<String> projects =
+        new ArrayList<>(List.of(remoteConfig.getStringList("remote", remoteName, "projects")));
+    if (!projects.contains(repositoryName)) {
+      projects.add(repositoryName);
+    }
+    remoteConfig.setStringList("remote", remoteName, "projects", projects);
+    setRemoteConfigIfNotSet(remoteConfig, remoteName, "push", "refs/*:refs/*");
 
     return remoteConfig;
   }
 
-  private void setRemoteConfigIfNotSet(Config remoteConfig, String key, String value) {
-    String existingValue = remoteConfig.getString("remote", username, key);
+  private static void setRemoteConfigIfNotSet(
+      Config remoteConfig, String remoteName, String key, String value) {
+    String existingValue = remoteConfig.getString("remote", remoteName, key);
     if (Strings.isNullOrEmpty(existingValue)) {
-      remoteConfig.setString("remote", username, key, value);
+      remoteConfig.setString("remote", remoteName, key, value);
     }
-  }
-
-  private String[] getProjects() {
-    ReplicationRemotesApi config = replicationConfigItem.get();
-    if (config != null) {
-      return config.get(username).getStringList("remote", username, "projects");
-    }
-
-    return new String[0];
   }
 }

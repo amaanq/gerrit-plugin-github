@@ -31,6 +31,7 @@ import com.google.inject.TypeLiteral;
 import com.google.inject.assistedinject.FactoryModuleBuilder;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.git.PullRequestUpdater;
+import com.googlesource.gerrit.plugins.github.git.ReplicationCredentialsRefresher;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupBackend;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupMembership;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupsCache;
@@ -57,6 +58,7 @@ public class GuiceModule extends AbstractModule {
           @Override
           protected void configure() {
             listener().to(GitHubAppAccount.class);
+            listener().to(ReplicationCredentialsRefresher.class);
           }
         });
 
