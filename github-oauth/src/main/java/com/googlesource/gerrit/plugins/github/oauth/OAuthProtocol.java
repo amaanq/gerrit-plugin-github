@@ -22,7 +22,6 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import javax.servlet.ServletRequest;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -38,120 +37,6 @@ import org.slf4j.LoggerFactory;
 
 @Singleton
 public class OAuthProtocol {
-  /**
-   * Supported OAuth Scopes.
-   *
-   * <p>OAuth authorization scopes as defined in GitHub API at:
-   * https://developer.github.com/v3/oauth/#scopes
-   */
-  public static enum Scope {
-    /**
-     * Grants read-only access to public information (includes public user profile info, public
-     * repository info, and gists)
-     */
-    DEFAULT("", "Read public information"),
-
-    /**
-     * Grants read/write access to profile info only. Note that this scope includes user:email and
-     * user:follow.
-     */
-    USER("user", "Read/write profile info"),
-
-    /** Grants read access to a user’s email addresses. */
-    USER_EMAIL("user:email", "Access e-mail addresses"),
-
-    /** Grants access to follow or unfollow other users. */
-    USER_FOLLOW("user:follow", "(Un)Follow users"),
-
-    /**
-     * Grants read/write access to code, commit statuses, collaborators, and deployment statuses for
-     * public repositories. Also required for starring public repositories.
-     */
-    PUBLIC_REPO("public_repo", "Read and push to public repos"),
-
-    /**
-     * Grants read/write access to code, commit statuses, collaborators, and deployment statuses for
-     * public and private repositories and organizations.
-     */
-    REPO("repo", "Read and push to public and private repos"),
-
-    /**
-     * Grants access to deployment statuses for public and private repositories. This scope is only
-     * necessary to grant other users or services access to deployment statuses, without granting
-     * access to the code.
-     */
-    REPO_DEPLOYMENT("repo_deployment", "Read deployment statuses"),
-
-    /**
-     * Grants read/write access to public and private repository commit statuses. This scope is only
-     * necessary to grant other users or services access to private repository commit statuses
-     * without granting access to the code.
-     */
-    REPO_STATUS("repo:status", "Read commit statuses"),
-
-    /** Grants access to delete admin-able repositories. */
-    DELETE_REPO("delete_repo", "Delete repos"),
-
-    /** Grants read access to a user’s notifications. repo also provides this access. */
-    NOTIFICATIONS("notifications", "Read notifications"),
-
-    /** Grants write access to gists. */
-    GIST("gist", "Write Gists"),
-
-    /** Grants read and ping access to hooks in public or private repositories. */
-    READ_REPO_HOOK("read:repo_hook", "Read/ping public/private repos' hooks"),
-
-    /** Grants read, write, and ping access to hooks in public or private repositories. */
-    WRITE_REPO_HOOK("write:repo_hook", "Read/write/ping public/private repos' hooks"),
-
-    /** Grants read, write, ping, and delete access to hooks in public or private repositories. */
-    ADMIN_REPO_HOOK(
-        "admin:repo_hook", "Read/write/ping/delete access to public/private repos' hooks"),
-
-    /**
-     * Grants read, write, ping, and delete access to organization hooks. Note: OAuth tokens will
-     * only be able to perform these actions on organization hooks which were created by the OAuth
-     * application. Personal access tokens will only be able to perform these actions on
-     * organization hooks created by a user.
-     */
-    ADMIN_ORG_HOOK(
-        "admin:org_hook", "Read/write/ping/delete access to public/private organizations' hooks"),
-
-    /** Read-only access to organization, teams, and membership. */
-    READ_ORG("read:org", "Read membership to public/private organizations"),
-
-    /** Publicize and un-publicize organization membership. */
-    WRITE_ORG("write:org", "(Un)Publicize organizations membership"),
-
-    /** Fully manage organization, teams, and memberships. */
-    ADMIN_ORG("admin:org", "Manage organizations, teams and memberships"),
-
-    /** List and view details for public keys. */
-    READ_PUBLIC_KEY("read:public_key", "Read owned public keys"),
-
-    /** Create, list, and view details for public keys. */
-    WRITE_PUBLIC_KEY("write:public_key", "Read/write/list owned public keys"),
-
-    /** Fully manage public keys. */
-    ADMIN_PUBLIC_KEY("admin:public_key", "Fully manage owned public keys"),
-
-    /** Grants the ability to add and update GitHub Actions workflow files. */
-    WORKFLOW("workflow", "Manage actions workflow files.");
-
-    public final String value;
-
-    public final String description;
-
-    Scope(final String value, final String description) {
-      this.value = value;
-      this.description = description;
-    }
-
-    public String getDescription() {
-      return description;
-    }
-  }
-
   private static final String ME_SEPARATOR = ",";
   private static final Logger log = LoggerFactory.getLogger(OAuthProtocol.class);
   private static final String FINAL_URL_PARAM = "final";
@@ -257,47 +142,20 @@ public class OAuthProtocol {
     }
   }
 
-  public String getAuthorizationUrl(String scopesString, String state, HttpServletRequest req) {
+  public String getAuthorizationUrl(String state) {
     return config.gitHubOAuthUrl
         + "?client_id="
         + config.gitHubClientId
-        + getURLEncodedParameter("&scope=", scopesString)
         + getURLEncodedParameter("&redirect_uri=", canonicalWebUrls.getOAuthFinalRedirectUrl())
         + getURLEncodedParameter("&state=", state);
   }
 
-  public String loginPhase1(
-      HttpServletRequest request, HttpServletResponse response, Set<Scope> scopes)
+  public String loginPhase1(HttpServletRequest request, HttpServletResponse response)
       throws IOException {
-    String scopesString = getScope(scopes);
-    log.debug(
-        "Initiating GitHub Login for ClientId="
-            + config.gitHubClientId
-            + " Scopes="
-            + scopesString);
+    log.debug("Initiating GitHub Login for ClientId=" + config.gitHubClientId);
     String state = newRandomState(request.getRequestURI().toString());
-    log.debug(
-        "Initiating GitHub Login for ClientId="
-            + config.gitHubClientId
-            + " Scopes="
-            + scopesString);
-    response.sendRedirect(getAuthorizationUrl(scopesString, state, request));
+    response.sendRedirect(getAuthorizationUrl(state));
     return state;
-  }
-
-  public String getScope(Set<Scope> scopes) {
-    if (scopes.size() <= 0) {
-      return "";
-    }
-
-    StringBuilder out = new StringBuilder();
-    for (Scope scope : scopes) {
-      if (out.length() > 0) {
-        out.append(",");
-      }
-      out.append(scope.value);
-    }
-    return out.toString();
   }
 
   public static boolean isOAuthFinal(HttpServletRequest request) {

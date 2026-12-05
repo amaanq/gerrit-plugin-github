@@ -13,8 +13,6 @@
 // limitations under the License.
 package com.googlesource.gerrit.plugins.github.velocity;
 
-import static com.googlesource.gerrit.plugins.github.oauth.GitHubOAuthConfig.GITHUB_PLUGIN_OAUTH_SCOPE;
-
 import com.google.common.base.MoreObjects;
 import com.google.gerrit.server.CurrentUser;
 import com.google.gerrit.server.config.AuthConfig;
@@ -23,10 +21,9 @@ import com.google.inject.Provider;
 import com.google.inject.Singleton;
 import com.google.inject.name.Named;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
-import com.googlesource.gerrit.plugins.github.oauth.CanonicalWebUrls;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
 import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
-import com.googlesource.gerrit.plugins.github.oauth.VirtualDomainConfig;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map.Entry;
@@ -54,8 +51,7 @@ public class VelocityViewServlet extends HttpServlet {
   private final ScopedProvider<GitHubLogin> loginProvider;
   private final Provider<CurrentUser> userProvider;
   private final GitHubConfig config;
-  private final VirtualDomainConfig virtualDomainConfig;
-  private final CanonicalWebUrls canonicalWebUrls;
+  private final GitHubApp gitHubApp;
   private final AuthConfig authConfig;
 
   @Inject
@@ -65,8 +61,7 @@ public class VelocityViewServlet extends HttpServlet {
       ScopedProvider<GitHubLogin> loginProvider,
       Provider<CurrentUser> userProvider,
       GitHubConfig config,
-      VirtualDomainConfig virutalDomainConfig,
-      CanonicalWebUrls canonicalWebUrls,
+      GitHubApp gitHubApp,
       AuthConfig authConfig) {
 
     this.velocityRuntime = velocityRuntime;
@@ -74,8 +69,7 @@ public class VelocityViewServlet extends HttpServlet {
     this.loginProvider = loginProvider;
     this.userProvider = userProvider;
     this.config = config;
-    this.virtualDomainConfig = virutalDomainConfig;
-    this.canonicalWebUrls = canonicalWebUrls;
+    this.gitHubApp = gitHubApp;
     this.authConfig = authConfig;
   }
 
@@ -85,8 +79,7 @@ public class VelocityViewServlet extends HttpServlet {
     HttpServletRequest req = (HttpServletRequest) request;
     HttpServletResponse resp = (HttpServletResponse) response;
 
-    if (!(req.getRequestURI().equals(GITHUB_PLUGIN_OAUTH_SCOPE)
-        || userProvider.get().isIdentifiedUser())) {
+    if (!userProvider.get().isIdentifiedUser()) {
       resp.sendRedirect(authConfig.getLoginUrl());
       return;
     }
@@ -116,14 +109,12 @@ public class VelocityViewServlet extends HttpServlet {
     GitHubLogin gitHubLogin = loginProvider.get(request);
     model.put("myself", gitHubLogin.getMyself());
     model.put("config", config);
-    model.put("scopeSelectionUrl", canonicalWebUrls.getScopeSelectionUrl());
-    model.put("scopes", virtualDomainConfig.getScopes(request));
+    model.put("appUrl", gitHubApp.getHtmlUrl());
 
     CurrentUser user = userProvider.get();
     if (user.isIdentifiedUser()) {
       model.put("user", user);
       model.put("hub", gitHubLogin.getHub());
-      model.put("scopeCookie", gitHubLogin.getScopesKeyFromCookie(request));
     }
 
     for (Entry<String, String[]> reqPar : request.getParameterMap().entrySet()) {

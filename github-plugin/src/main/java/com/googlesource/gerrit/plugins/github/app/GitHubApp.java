@@ -23,6 +23,7 @@ import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.GitHubConfig;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubHttpConnector;
 import java.io.IOException;
+import java.net.URL;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -55,6 +56,7 @@ public class GitHubApp {
   private final GitHub appHub;
   private final LoadingCache<String, Long> installationIdByRepository;
   private final Map<Long, GHAppInstallationToken> tokenByInstallationId = new ConcurrentHashMap<>();
+  private volatile URL htmlUrl;
 
   @Inject
   GitHubApp(GitHubConfig config, GitHubHttpConnector connector) throws IOException {
@@ -78,6 +80,14 @@ public class GitHubApp {
   }
 
   /** Returns the GitHub API as the installation of the App that has access to a repository. */
+  /** Returns the page of the App on GitHub, from which it is installed on repositories. */
+  public URL getHtmlUrl() throws IOException {
+    if (htmlUrl == null) {
+      htmlUrl = appHub.getApp().getHtmlUrl();
+    }
+    return htmlUrl;
+  }
+
   public GitHub getHub(String repository) throws IOException {
     long installationId = getInstallationId(repository);
     return newHub(() -> "token " + getInstallationToken(installationId, TOKEN_RENEWAL));

@@ -15,17 +15,14 @@
 package com.googlesource.gerrit.plugins.github.oauth;
 
 import static com.googlesource.gerrit.plugins.github.oauth.GitHubOAuthConfig.GERRIT_OAUTH_FINAL;
-import static com.googlesource.gerrit.plugins.github.oauth.GitHubOAuthConfig.GITHUB_PLUGIN_OAUTH_SCOPE;
 
 import com.google.common.base.CharMatcher;
-import com.google.common.base.MoreObjects;
 import com.google.gerrit.httpd.HttpCanonicalWebUrlProvider;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 
 @Singleton
 public class CanonicalWebUrls {
-  private final GitHubOAuthConfig oauthConf;
   private final HttpCanonicalWebUrlProvider canonicalWebUrlProvider;
 
   static String trimTrailingSlash(String url) {
@@ -33,15 +30,8 @@ public class CanonicalWebUrls {
   }
 
   @Inject
-  CanonicalWebUrls(
-      GitHubOAuthConfig oauthConf, HttpCanonicalWebUrlProvider canonicalWebUrlProvider) {
-    this.oauthConf = oauthConf;
+  CanonicalWebUrls(HttpCanonicalWebUrlProvider canonicalWebUrlProvider) {
     this.canonicalWebUrlProvider = canonicalWebUrlProvider;
-  }
-
-  public String getScopeSelectionUrl() {
-    return getCannonicalWebUrl()
-        + MoreObjects.firstNonNull(oauthConf.scopeSelectionUrl, GITHUB_PLUGIN_OAUTH_SCOPE);
   }
 
   String getOAuthFinalRedirectUrl() {

@@ -19,23 +19,17 @@ import static com.googlesource.gerrit.plugins.github.oauth.GitHubOAuthConfig.Key
 import com.google.common.base.MoreObjects;
 import com.google.common.base.Preconditions;
 import com.google.common.base.Strings;
-import com.google.common.collect.ImmutableSortedMap;
 import com.google.gerrit.extensions.client.AuthType;
 import com.google.gerrit.server.config.ConfigUtil;
 import com.google.gerrit.server.config.GerritServerConfig;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.googlesource.gerrit.plugins.github.oauth.OAuthProtocol.Scope;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.SortedMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -54,8 +48,6 @@ public class GitHubOAuthConfig {
   public static final String GITHUB_API_URL_DEFAULT = "https://api.github.com";
   public static final String GERRIT_LOGIN = "/login";
   public static final String GERRIT_LOGOUT = "/logout";
-  public static final String GITHUB_PLUGIN_OAUTH_SCOPE = "/plugins/github-plugin/static/scope.html";
-  public static final ScopeKey GITHUB_DEFAULT_SCOPES_KEY = new ScopeKey("scopes", null, 0);
 
   public final String gitHubUrl;
   public final String gitHubApiUrl;
@@ -65,11 +57,7 @@ public class GitHubOAuthConfig {
   public final String httpHeader;
   public final String gitHubOAuthUrl;
   public final String gitHubOAuthAccessTokenUrl;
-  public final String scopeSelectionUrl;
   public final boolean enabled;
-
-  public final SortedMap<ScopeKey, List<OAuthProtocol.Scope>> scopes;
-  public final Map<String, SortedMap<ScopeKey, List<OAuthProtocol.Scope>>> virtualScopes;
 
   public final String oauthHttpHeader;
 
@@ -77,7 +65,6 @@ public class GitHubOAuthConfig {
   public final long httpReadTimeout;
   private final Map<String, KeyConfig> keyConfigMap;
   private final KeyConfig currentKeyConfig;
-  private final Optional<String> cookieDomain;
 
   @Inject
   protected GitHubOAuthConfig(@GerritServerConfig Config config) {
@@ -102,7 +89,6 @@ public class GitHubOAuthConfig {
         Preconditions.checkNotNull(
             config.getString(CONF_SECTION, null, "clientSecret"),
             "GitHub `clientSecret` must be provided");
-    scopeSelectionUrl = config.getString(CONF_SECTION, null, "scopeSelectionUrl");
 
     oauthHttpHeader = config.getString("auth", null, "httpExternalIdHeader");
     gitHubOAuthUrl = gitHubUrl + GITHUB_OAUTH_AUTHORIZE;
@@ -110,9 +96,6 @@ public class GitHubOAuthConfig {
     logoutRedirectUrl = config.getString(CONF_SECTION, null, "logoutRedirectUrl");
 
     enabled = config.getString("auth", null, "type").equalsIgnoreCase(AuthType.HTTP.toString());
-    cookieDomain = Optional.ofNullable(config.getString("auth", null, "cookieDomain"));
-    scopes = getScopes(config);
-    virtualScopes = getVirtualScopes(config);
 
     httpConnectionTimeout =
         TimeUnit.MILLISECONDS.convert(
@@ -142,61 +125,12 @@ public class GitHubOAuthConfig {
     currentKeyConfig = currentKeyConfigs.get(0);
   }
 
-  private SortedMap<ScopeKey, List<Scope>> getScopes(Config config) {
-    return getScopesInSection(config, null);
-  }
-
-  static Map<String, SortedMap<ScopeKey, List<Scope>>> getVirtualScopes(Config config) {
-    return config.getSubsections(CONF_SECTION).stream()
-        .collect(Collectors.toMap(k -> k, v -> getScopesInSection(config, v)));
-  }
-
-  private static SortedMap<ScopeKey, List<Scope>> getScopesInSection(
-      Config config, String subsection) {
-    return config.getNames(CONF_SECTION, subsection, true).stream()
-        .filter(k -> k.startsWith("scopes"))
-        .filter(k -> !k.endsWith("Description"))
-        .filter(k -> !k.endsWith("Sequence"))
-        .collect(
-            ImmutableSortedMap.toImmutableSortedMap(
-                Comparator.comparing(ScopeKey::sequence),
-                k ->
-                    new ScopeKey(
-                        k,
-                        config.getString(CONF_SECTION, subsection, k + "Description"),
-                        config.getInt(CONF_SECTION, subsection, k + "Sequence", 0)),
-                v -> parseScopesString(config.getString(CONF_SECTION, subsection, v))));
-  }
-
-  private static List<Scope> parseScopesString(String scopesString) {
-    ArrayList<Scope> result = new ArrayList<>();
-    if (Strings.emptyToNull(scopesString) != null) {
-      String[] scopesStrings = scopesString.split(",");
-      for (String scope : scopesStrings) {
-        result.add(Enum.valueOf(Scope.class, scope.trim()));
-      }
-    }
-
-    return result;
-  }
-
-  public Scope[] getDefaultScopes() {
-    if (scopes == null || scopes.get(GITHUB_DEFAULT_SCOPES_KEY) == null) {
-      return new Scope[0];
-    }
-    return scopes.get(GITHUB_DEFAULT_SCOPES_KEY).toArray(new Scope[0]);
-  }
-
   public KeyConfig getCurrentKeyConfig() {
     return currentKeyConfig;
   }
 
   public KeyConfig getKeyConfig(String subsection) {
     return keyConfigMap.get(subsection);
-  }
-
-  public Optional<String> getCookieDomain() {
-    return cookieDomain;
   }
 
   public class KeyConfig {

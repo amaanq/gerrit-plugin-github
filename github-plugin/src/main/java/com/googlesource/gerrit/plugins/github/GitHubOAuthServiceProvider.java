@@ -14,14 +14,12 @@
 
 package com.googlesource.gerrit.plugins.github;
 
-import com.google.common.collect.Sets;
 import com.google.gerrit.extensions.auth.oauth.OAuthServiceProvider;
 import com.google.gerrit.extensions.auth.oauth.OAuthToken;
 import com.google.gerrit.extensions.auth.oauth.OAuthUserInfo;
 import com.google.gerrit.extensions.auth.oauth.OAuthVerifier;
 import com.google.gerrit.server.account.externalids.ExternalId;
 import com.google.inject.Inject;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubOAuthConfig;
 import com.googlesource.gerrit.plugins.github.oauth.OAuthProtocol;
 import java.io.IOException;
 import org.kohsuke.github.GHMyself;
@@ -33,19 +31,16 @@ public class GitHubOAuthServiceProvider implements OAuthServiceProvider {
   public static final String VERSION = "2.10.3";
   private static final Logger log = LoggerFactory.getLogger(GitHubOAuthServiceProvider.class);
 
-  private final GitHubOAuthConfig config;
   private final OAuthProtocol oauth;
 
   @Inject
-  public GitHubOAuthServiceProvider(GitHubOAuthConfig config, OAuthProtocol oauth) {
-    this.config = config;
+  public GitHubOAuthServiceProvider(OAuthProtocol oauth) {
     this.oauth = oauth;
   }
 
   @Override
   public String getAuthorizationUrl() {
-    return oauth.getAuthorizationUrl(
-        oauth.getScope(Sets.newHashSet(config.getDefaultScopes())), null, null);
+    return oauth.getAuthorizationUrl(null);
   }
 
   @Override

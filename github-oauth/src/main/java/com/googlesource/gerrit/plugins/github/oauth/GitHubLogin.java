@@ -14,23 +14,12 @@
 
 package com.googlesource.gerrit.plugins.github.oauth;
 
-import static java.util.concurrent.TimeUnit.DAYS;
-
-import com.google.common.base.MoreObjects;
-import com.google.common.base.Strings;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
-import com.googlesource.gerrit.plugins.github.oauth.OAuthProtocol.Scope;
 import java.io.IOException;
 import java.io.Serializable;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Set;
-import java.util.SortedSet;
-import java.util.TreeSet;
-import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import org.kohsuke.github.GHMyself;
@@ -44,9 +33,6 @@ import org.slf4j.LoggerFactory;
 public class GitHubLogin implements Serializable {
   private static final long serialVersionUID = 1L;
   private static final Logger log = LoggerFactory.getLogger(GitHubLogin.class);
-  private static final List<Scope> DEFAULT_SCOPES =
-      Arrays.asList(Scope.PUBLIC_REPO, Scope.USER_EMAIL, Scope.READ_ORG);
-  private static final long SCOPE_COOKIE_NEVER_EXPIRES = DAYS.toSeconds(50 * 365);
 
   @Singleton
   public static class Provider extends HttpSessionProvider<GitHubLogin> {
@@ -60,10 +46,7 @@ public class GitHubLogin implements Serializable {
 
   private String state;
 
-  private SortedSet<Scope> loginScopes;
   private final GitHubOAuthConfig config;
-  private final CanonicalWebUrls canonicalWebUrls;
-  private final VirtualDomainConfig virtualDomainConfig;
   private final GitHubConnector gitHubConnector;
 
   public String getAccessToken() {
@@ -97,14 +80,8 @@ public class GitHubLogin implements Serializable {
   }
 
   @Inject
-  public GitHubLogin(
-      GitHubOAuthConfig config,
-      CanonicalWebUrls canonicalWebUrls,
-      VirtualDomainConfig virutalDomainConfig,
-      GitHubHttpConnector httpConnector) {
+  public GitHubLogin(GitHubOAuthConfig config, GitHubHttpConnector httpConnector) {
     this.config = config;
-    this.canonicalWebUrls = canonicalWebUrls;
-    this.virtualDomainConfig = virutalDomainConfig;
     this.gitHubConnector = httpConnector;
   }
 
@@ -112,11 +89,7 @@ public class GitHubLogin implements Serializable {
     return accessToken != null;
   }
 
-  public void login(
-      HttpServletRequest request,
-      HttpServletResponse response,
-      OAuthProtocol oauth,
-      Scope... scopes)
+  public void login(HttpServletRequest request, HttpServletResponse response, OAuthProtocol oauth)
       throws IOException {
 
     log.debug("Login " + this);
@@ -130,16 +103,8 @@ public class GitHubLogin implements Serializable {
         response.sendRedirect(OAuthProtocol.getTargetUrl(request));
       }
     } else {
-      Set<ScopeKey> configuredScopesProfiles = virtualDomainConfig.getScopes(request).keySet();
-      String scopeRequested = getScopesKey(request, response);
-      if (Strings.isNullOrEmpty(scopeRequested) && configuredScopesProfiles.size() > 1) {
-        response.sendRedirect(canonicalWebUrls.getScopeSelectionUrl());
-      } else {
-        this.loginScopes =
-            getScopes(request, MoreObjects.firstNonNull(scopeRequested, "scopes"), scopes);
-        log.debug("Login-PHASE1 " + this);
-        state = oauth.loginPhase1(request, response, loginScopes);
-      }
+      log.debug("Login-PHASE1 " + this);
+      state = oauth.loginPhase1(request, response);
     }
   }
 
@@ -155,7 +120,7 @@ public class GitHubLogin implements Serializable {
 
   @Override
   public String toString() {
-    return "GitHubLogin [token=" + accessToken + ", scopes=" + loginScopes + "]";
+    return "GitHubLogin [token=" + accessToken + "]";
   }
 
   public GitHub getHub() throws IOException {
@@ -167,53 +132,5 @@ public class GitHubLogin implements Serializable {
         .withOAuthToken(accessToken)
         .withConnector(gitHubConnector)
         .build();
-  }
-
-  private String getScopesKey(HttpServletRequest request, HttpServletResponse response) {
-    String scopeRequested = request.getParameter("scope");
-    if (scopeRequested == null) {
-      scopeRequested = getScopesKeyFromCookie(request);
-    }
-
-    boolean rememberScope =
-        Strings.nullToEmpty(request.getParameter("rememberScope")).equalsIgnoreCase("on");
-    if (scopeRequested != null && rememberScope) {
-      Cookie scopeCookie = new Cookie("scope", scopeRequested);
-      scopeCookie.setPath("/");
-      scopeCookie.setMaxAge((int) SCOPE_COOKIE_NEVER_EXPIRES);
-      config.getCookieDomain().ifPresent(scopeCookie::setDomain);
-      response.addCookie(scopeCookie);
-    }
-
-    return scopeRequested;
-  }
-
-  public String getScopesKeyFromCookie(HttpServletRequest request) {
-    Cookie[] cookies = request.getCookies();
-    if (cookies == null) {
-      return null;
-    }
-
-    for (Cookie cookie : cookies) {
-      if (cookie.getName().equalsIgnoreCase("scope")) {
-        return cookie.getValue();
-      }
-    }
-    return null;
-  }
-
-  private SortedSet<Scope> getScopes(HttpServletRequest req, String baseScopeKey, Scope... scopes) {
-    HashSet<Scope> fullScopes = new HashSet<>(scopesForKey(req, baseScopeKey));
-    fullScopes.addAll(Arrays.asList(scopes));
-
-    return new TreeSet<>(fullScopes);
-  }
-
-  private List<Scope> scopesForKey(HttpServletRequest req, String baseScopeKey) {
-    return virtualDomainConfig.getScopes(req).entrySet().stream()
-        .filter(entry -> entry.getKey().name().equals(baseScopeKey))
-        .map(entry -> entry.getValue())
-        .findFirst()
-        .orElse(DEFAULT_SCOPES);
   }
 }

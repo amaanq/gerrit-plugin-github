@@ -41,7 +41,6 @@ public class OAuthFilter implements Filter {
           "css", "gif", "ico", "jpeg", "jpg", "js", "map", "otf", "pdf", "png", "rtf", "svg", "swf",
           "text", "tif", "tiff", "ttf", "txt", "woff", "woff2");
   private static final Set<String> GERRIT_ALLOWED_PATHS = Sets.newHashSet("Documentation");
-  private static final Set<String> GERRIT_ALLOWED_PAGES = Sets.newHashSet("scope.html");
 
   private final GitHubOAuthConfig config;
   private final OAuthWebFilter webFilter;
@@ -99,9 +98,7 @@ public class OAuthFilter implements Filter {
 
   private static boolean isAllowed(HttpServletRequest httpRequest) {
     String[] requestPathParts = httpRequest.getRequestURI().split("/");
-    return (requestPathParts.length > 1
-        && (GERRIT_ALLOWED_PATHS.contains(requestPathParts[1])
-            || GERRIT_ALLOWED_PAGES.contains(requestPathParts[requestPathParts.length - 1])));
+    return requestPathParts.length > 1 && GERRIT_ALLOWED_PATHS.contains(requestPathParts[1]);
   }
 
   private static boolean isRpcCall(HttpServletRequest httpRequest) {

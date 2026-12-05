@@ -90,17 +90,6 @@ github.webhookSecret
 :   The webhook secret of the GitHub App, to verify that webhook events are sent by GitHub.
     Webhook events are rejected if it is not set. Set it in `secure.config`.
 
-github.scopes
-:   The GitHub scopes for allowing access to the user's public or private profile, organisations and 
-    repositories. See [GitHub Scopes definition](https://developer.github.com/v3/oauth/#scopes) 
-    for a detailed description of available scopes and their associated permissions. 
-    Default is empty read-only access to public 
-    information (includes public user profile info, public repository info, and gists).
-
-github.<domain>.scopes
-:   Use only in conjunction with the `virtualhost` plugin to provide different GitHub scopes
-    selections for each virtual domain. It works the same way as `github.scopes`.
-
 github.httpConnectionTimeout
 :   Maximum time to wait for GitHub API to answer to a new HTTP connection attempt.
     Values should use common common unit unit suffixes to express their setting:
