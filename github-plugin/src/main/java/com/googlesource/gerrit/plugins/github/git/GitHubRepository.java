@@ -16,18 +16,13 @@ package com.googlesource.gerrit.plugins.github.git;
 import com.google.inject.Inject;
 import com.google.inject.assistedinject.Assisted;
 import com.googlesource.gerrit.plugins.github.GitHubURL;
-import com.googlesource.gerrit.plugins.github.oauth.GitHubLogin;
-import com.googlesource.gerrit.plugins.github.oauth.ScopedProvider;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import java.io.IOException;
 import java.util.Map;
-import org.eclipse.jgit.errors.UnsupportedCredentialItem;
-import org.eclipse.jgit.transport.CredentialItem;
 import org.eclipse.jgit.transport.CredentialsProvider;
-import org.eclipse.jgit.transport.URIish;
 import org.kohsuke.github.GHBranch;
 import org.kohsuke.github.GHRef;
 import org.kohsuke.github.GHRepository;
-import org.kohsuke.github.GitHub;
 
 public class GitHubRepository {
   public interface Factory {
@@ -35,16 +30,15 @@ public class GitHubRepository {
         @Assisted("organisation") String organisation, @Assisted("repository") String repository);
   }
 
+  private final GitHubApp gitHubApp;
   private final String organisation;
   private final String repository;
   private final String cloneUrl;
-  private final String username;
-  private final String password;
 
   private final GHRepository ghRepository;
 
   public String getCloneUrl() {
-    return cloneUrl.replace("://", "://" + username + "@");
+    return cloneUrl;
   }
 
   public String getOrganisation() {
@@ -57,19 +51,16 @@ public class GitHubRepository {
 
   @Inject
   public GitHubRepository(
-      ScopedProvider<GitHubLogin> ghLoginProvider,
+      GitHubApp gitHubApp,
       @GitHubURL String gitHubUrl,
       @Assisted("organisation") String organisation,
       @Assisted("repository") String repository)
       throws IOException {
+    this.gitHubApp = gitHubApp;
     this.cloneUrl = gitHubUrl + "/" + organisation + "/" + repository + ".git";
     this.organisation = organisation;
     this.repository = repository;
-    GitHubLogin ghLogin = ghLoginProvider.get();
-    GitHub gh = ghLogin.getHub();
-    this.username = ghLogin.getMyself().getLogin();
-    this.password = ghLogin.getAccessToken();
-    this.ghRepository = gh.getRepository(organisation + "/" + repository);
+    this.ghRepository = gitHubApp.getRepository(organisation + "/" + repository);
   }
 
   public boolean isPrivate() {
@@ -92,54 +83,8 @@ public class GitHubRepository {
     return ghRepository.getBranches();
   }
 
-  public CredentialsProvider getCredentialsProvider() {
-    return new CredentialsProvider() {
-
-      @Override
-      public boolean supports(CredentialItem... items) {
-        for (CredentialItem i : items) {
-          if (i instanceof CredentialItem.Username) {
-            continue;
-          } else if (i instanceof CredentialItem.Password) {
-            continue;
-          } else {
-            return false;
-          }
-        }
-        return true;
-      }
-
-      @Override
-      public boolean isInteractive() {
-        return false;
-      }
-
-      @Override
-      public boolean get(URIish uri, CredentialItem... items) throws UnsupportedCredentialItem {
-        String user = uri.getUser();
-        if (user == null) {
-          user = GitHubRepository.this.username;
-        }
-        if (user == null) {
-          return false;
-        }
-
-        String passwd = GitHubRepository.this.password;
-        if (passwd == null) {
-          return false;
-        }
-
-        for (CredentialItem i : items) {
-          if (i instanceof CredentialItem.Username) {
-            ((CredentialItem.Username) i).setValue(user);
-          } else if (i instanceof CredentialItem.Password) {
-            ((CredentialItem.Password) i).setValue(passwd.toCharArray());
-          } else {
-            throw new UnsupportedCredentialItem(uri, i.getPromptText());
-          }
-        }
-        return true;
-      }
-    };
+  /** Returns credentials to fetch from the repository, as the GitHub App. */
+  public CredentialsProvider getCredentialsProvider() throws IOException {
+    return gitHubApp.getCredentialsProvider(organisation + "/" + repository);
   }
 }
