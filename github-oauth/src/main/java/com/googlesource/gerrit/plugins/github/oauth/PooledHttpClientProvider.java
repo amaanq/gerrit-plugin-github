@@ -15,10 +15,11 @@
 package com.googlesource.gerrit.plugins.github.oauth;
 
 import com.google.common.base.Strings;
-import com.google.gerrit.httpd.ProxyProperties;
 import com.google.gerrit.server.config.GerritServerConfig;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
+import java.net.MalformedURLException;
+import java.net.URI;
 import java.net.URL;
 import org.apache.http.HttpHost;
 import org.apache.http.auth.AuthScope;
@@ -30,20 +31,41 @@ import org.apache.http.impl.client.HttpClientBuilder;
 import org.apache.http.impl.client.ProxyAuthenticationStrategy;
 import org.eclipse.jgit.lib.Config;
 
+/**
+ * Provides HTTP clients that connect through the proxy configured as http.proxy, like Gerrit.
+ *
+ * <p>The proxy settings are read from gerrit.config, rather than from the {@link
+ * com.google.gerrit.httpd.ProxyProperties} that Gerrit binds, as Gerrit only binds them for web
+ * requests, while users may be connected to GitHub in the background.
+ */
 public class PooledHttpClientProvider implements Provider<HttpClient> {
   private final int maxTotalConnection;
   private final int maxConnectionPerRoute;
-  private final ProxyProperties proxy;
+  private final URL proxyUrl;
+  private String proxyUser;
+  private String proxyPassword;
 
   @Inject
-  PooledHttpClientProvider(@GerritServerConfig Config config, ProxyProperties proxyProperties) {
-    this.proxy = proxyProperties;
-    URL proxyUrl = proxyProperties.getProxyUrl();
+  PooledHttpClientProvider(@GerritServerConfig Config config) throws MalformedURLException {
+    String proxyUrlStr = config.getString("http", null, "proxy");
+    proxyUrl = Strings.isNullOrEmpty(proxyUrlStr) ? null : URI.create(proxyUrlStr).toURL();
     if (proxyUrl != null) {
+      proxyUser = config.getString("http", null, "proxyUsername");
+      proxyPassword = config.getString("http", null, "proxyPassword");
+      String userInfo = proxyUrl.getUserInfo();
+      if (userInfo != null) {
+        int c = userInfo.indexOf(':');
+        if (0 < c) {
+          proxyUser = userInfo.substring(0, c);
+          proxyPassword = userInfo.substring(c + 1);
+        } else {
+          proxyUser = userInfo;
+        }
+      }
       setProxyProperty("proxyHost", proxyUrl.getHost());
       setProxyProperty("proxyPort", "" + proxyUrl.getPort());
-      setProxyProperty("proxyUser", proxyProperties.getUsername());
-      setProxyProperty("proxyPassword", proxyProperties.getPassword());
+      setProxyProperty("proxyUser", proxyUser);
+      setProxyProperty("proxyPassword", proxyPassword);
     }
 
     maxConnectionPerRoute = config.getInt("http", null, "pooledMaxConnectionsPerRoute", 16);
@@ -64,15 +86,13 @@ public class PooledHttpClientProvider implements Provider<HttpClient> {
             .setMaxConnPerRoute(maxConnectionPerRoute)
             .setMaxConnTotal(maxTotalConnection);
 
-    if (proxy.getProxyUrl() != null) {
-      URL url = proxy.getProxyUrl();
-      builder.setProxy(new HttpHost(url.getHost(), url.getPort()));
-      if (!Strings.isNullOrEmpty(proxy.getUsername())
-          && !Strings.isNullOrEmpty(proxy.getPassword())) {
+    if (proxyUrl != null) {
+      builder.setProxy(new HttpHost(proxyUrl.getHost(), proxyUrl.getPort()));
+      if (!Strings.isNullOrEmpty(proxyUser) && !Strings.isNullOrEmpty(proxyPassword)) {
         UsernamePasswordCredentials creds =
-            new UsernamePasswordCredentials(proxy.getUsername(), proxy.getPassword());
+            new UsernamePasswordCredentials(proxyUser, proxyPassword);
         CredentialsProvider credsProvider = new BasicCredentialsProvider();
-        credsProvider.setCredentials(new AuthScope(url.getHost(), url.getPort()), creds);
+        credsProvider.setCredentials(new AuthScope(proxyUrl.getHost(), proxyUrl.getPort()), creds);
         builder.setDefaultCredentialsProvider(credsProvider);
         builder.setProxyAuthenticationStrategy(new ProxyAuthenticationStrategy());
       }
