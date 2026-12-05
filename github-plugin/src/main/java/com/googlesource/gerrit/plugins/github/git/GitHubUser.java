@@ -26,27 +26,17 @@ public class GitHubUser {
   public final String email;
 
   private GitHubUser(GHUser gitHubUser, PersonIdent author) throws IOException {
-    this.login = initLogin(gitHubUser).or(generateLogin(author.getName()));
+    this.login = gitHubUser.getLogin();
     this.name = initFullName(gitHubUser).or(author.getName());
     this.email = initEmail(gitHubUser).or(author.getEmailAddress());
   }
 
-  private static String generateLogin(String fullName) {
-    return fullName.toLowerCase().replaceAll("^[a-z0-9]", "_");
-  }
-
-  private static Optional<String> initLogin(GHUser gitHubUser) {
-    return Optional.fromNullable(gitHubUser != null ? gitHubUser.getLogin() : null);
-  }
-
   private static Optional<String> initEmail(GHUser gitHubUser) throws IOException {
-    return Optional.fromNullable(
-        gitHubUser != null ? Strings.emptyToNull(gitHubUser.getEmail()) : null);
+    return Optional.fromNullable(Strings.emptyToNull(gitHubUser.getEmail()));
   }
 
   private static Optional<String> initFullName(GHUser gitHubUser) throws IOException {
-    return Optional.fromNullable(
-        gitHubUser != null ? Strings.emptyToNull(gitHubUser.getName()) : null);
+    return Optional.fromNullable(Strings.emptyToNull(gitHubUser.getName()));
   }
 
   private GitHubUser(String login, String name, String email) {
@@ -64,6 +54,10 @@ public class GitHubUser {
         gitHubUser.getLogin(), initFullName(gitHubUser).orNull(), initEmail(gitHubUser).orNull());
   }
 
+  /**
+   * Returns the author of a pull request, whose name and email address are taken from the author of
+   * its commits if the author did not make them public on GitHub.
+   */
   public static GitHubUser from(GHUser gitHubUser, PersonIdent author) throws IOException {
     return new GitHubUser(gitHubUser, author);
   }
