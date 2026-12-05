@@ -21,36 +21,42 @@ import com.google.gerrit.extensions.webui.TopMenu;
 import com.google.gerrit.server.CurrentUser;
 import com.google.gerrit.server.IdentifiedUser;
 import com.google.gerrit.server.config.AuthConfig;
+import com.google.gerrit.server.permissions.GlobalPermission;
+import com.google.gerrit.server.permissions.PermissionBackend;
+import com.google.gerrit.server.permissions.PermissionBackendException;
 import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.Singleton;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 @Listen
 @Singleton
 public class GitHubTopMenu implements TopMenu {
-  private final List<MenuEntry> menuEntries;
+  private static final Logger log = LoggerFactory.getLogger(GitHubTopMenu.class);
+
+  private final MenuItem profile;
+  private final MenuItem repositories;
+  private final MenuItem pullRequests;
   private final Provider<CurrentUser> userProvider;
+  private final PermissionBackend permissionBackend;
   private final AuthConfig authConfig;
 
   @Inject
   public GitHubTopMenu(
       @PluginName String pluginName,
       Provider<CurrentUser> userProvider,
-      AuthConfig authConfig,
-      GitHubConfig ghConfig) {
+      PermissionBackend permissionBackend,
+      AuthConfig authConfig) {
     String baseUrl = "/plugins/" + pluginName;
-    this.menuEntries =
-        Arrays.asList(
-            new MenuEntry(
-                "GitHub",
-                Arrays.asList(
-                    getItem("Profile", baseUrl + "/static/account.html"),
-                    getItem("Repositories", baseUrl + "/static/repositories.html"),
-                    getItem("Pull Requests", baseUrl + "/static/pullrequests.html"))));
+    this.profile = getItem("Profile", baseUrl + "/static/account.html");
+    this.repositories = getItem("Repositories", baseUrl + "/static/repositories.html");
+    this.pullRequests = getItem("Pull Requests", baseUrl + "/static/pullrequests.html");
     this.userProvider = userProvider;
+    this.permissionBackend = permissionBackend;
     this.authConfig = authConfig;
   }
 
@@ -60,12 +66,29 @@ public class GitHubTopMenu implements TopMenu {
 
   @Override
   public List<MenuEntry> getEntries() {
-    if (userProvider.get() instanceof IdentifiedUser
-        &&
+    CurrentUser user = userProvider.get();
+    if (!(user instanceof IdentifiedUser)
+        ||
         // Only with HTTP authentication we can transparently trigger OAuth if needed
-        authConfig.getAuthType().equals(AuthType.HTTP)) {
-      return menuEntries;
+        !authConfig.getAuthType().equals(AuthType.HTTP)) {
+      return Collections.emptyList();
     }
-    return Collections.emptyList();
+    List<MenuItem> items = new ArrayList<>();
+    items.add(profile);
+    // Importing repositories creates projects.
+    if (canCreateProjects(user)) {
+      items.add(repositories);
+    }
+    items.add(pullRequests);
+    return List.of(new MenuEntry("GitHub", items));
+  }
+
+  private boolean canCreateProjects(CurrentUser user) {
+    try {
+      return permissionBackend.user(user).test(GlobalPermission.CREATE_PROJECT);
+    } catch (PermissionBackendException e) {
+      log.warn("Cannot tell whether {} can create projects", user.getLoggableName(), e);
+      return false;
+    }
   }
 }

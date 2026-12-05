@@ -222,6 +222,10 @@ Then generate a client secret and a private key for the App, copy the private
 key to `$GERRIT_SITE/data/github-plugin/app.pem`, readable only by Gerrit, and
 install the App on the repositories to import.
 
+Users import the repositories that the App is installed on from the
+"Repositories" page of the "GitHub" menu, which is only offered to users who
+have the `Create Project` capability in Gerrit.
+
 ### Running Gerrit init to configure the GitHub App
 
 * java -jar bazel-bin/gerrit.war init -d `$GERRIT_SITE`

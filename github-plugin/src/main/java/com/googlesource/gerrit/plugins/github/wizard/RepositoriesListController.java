@@ -15,7 +15,11 @@ package com.googlesource.gerrit.plugins.github.wizard;
 
 import com.google.common.base.Strings;
 import com.google.gerrit.entities.Project;
+import com.google.gerrit.extensions.restapi.AuthException;
 import com.google.gerrit.server.IdentifiedUser;
+import com.google.gerrit.server.permissions.GlobalPermission;
+import com.google.gerrit.server.permissions.PermissionBackend;
+import com.google.gerrit.server.permissions.PermissionBackendException;
 import com.google.gerrit.server.project.ProjectCache;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -40,13 +44,18 @@ public class RepositoriesListController implements VelocityController {
   private final ProjectCache projects;
   private final GitHubConfig config;
   private final GitHubApp gitHubApp;
+  private final PermissionBackend permissionBackend;
 
   @Inject
   public RepositoriesListController(
-      final ProjectCache projects, final GitHubConfig config, GitHubApp gitHubApp) {
+      final ProjectCache projects,
+      final GitHubConfig config,
+      GitHubApp gitHubApp,
+      PermissionBackend permissionBackend) {
     this.projects = projects;
     this.config = config;
     this.gitHubApp = gitHubApp;
+    this.permissionBackend = permissionBackend;
   }
 
   @Override
@@ -57,6 +66,16 @@ public class RepositoriesListController implements VelocityController {
       HttpServletResponse resp,
       ControllerErrors errors)
       throws ServletException, IOException {
+    // Only users who may create projects can import repositories.
+    try {
+      permissionBackend.user(user).check(GlobalPermission.CREATE_PROJECT);
+    } catch (AuthException e) {
+      resp.sendError(HttpServletResponse.SC_FORBIDDEN, "Not permitted to create projects");
+      return;
+    } catch (PermissionBackendException e) {
+      throw new ServletException(e);
+    }
+
     String organisation = req.getParameter("organisation");
 
     JsonArray jsonRepos = new JsonArray();
