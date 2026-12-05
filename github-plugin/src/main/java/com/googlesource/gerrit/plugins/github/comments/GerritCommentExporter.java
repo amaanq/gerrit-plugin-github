@@ -89,6 +89,10 @@ public class GerritCommentExporter implements CommentAddedListener {
   private static final Pattern COMMENT_COUNT =
       Pattern.compile("^\\(\\d+ (?:inline )?comments?\\)$");
   private static final String CODE_REVIEW = "Code-Review";
+
+  /** A review of a change: its message and its comments. */
+  private record Review(ChangeNotes notes, ChangeMessage message, List<HumanComment> comments) {}
+
   private static final int PAGE_SIZE = 100;
   private static final int MAX_THREAD_PAGES = 10;
   private static final String REVIEW_THREADS_QUERY =
@@ -152,6 +156,18 @@ public class GerritCommentExporter implements CommentAddedListener {
       LOG.warn("Comments of change {} have no meta revision: not posting them on GitHub", change);
       return;
     }
+    // The review is read right away, as its message is named after the commit of the meta ref of
+    // the change that it was written in, which comments edited from GitHub later rewrite.
+    Optional<Review> review;
+    try {
+      review = read(project, change, ObjectId.fromString(metaRevId));
+    } catch (Exception e) {
+      LOG.error("Cannot read comments of change {} to post on GitHub", change, e);
+      return;
+    }
+    if (review.isEmpty()) {
+      return;
+    }
     // Posting on GitHub in the background, so that GitHub does not hold up Gerrit.
     @SuppressWarnings("unused")
     Future<?> possiblyIgnoredError =
@@ -160,7 +176,7 @@ public class GerritCommentExporter implements CommentAddedListener {
             .submit(
                 () -> {
                   try {
-                    export(project, change, author, vote, ObjectId.fromString(metaRevId));
+                    export(project, change, author, vote, review.get());
                   } catch (Exception e) {
                     LOG.error("Cannot post comments of change {} on GitHub", change, e);
                   }
@@ -197,41 +213,25 @@ public class GerritCommentExporter implements CommentAddedListener {
    * approval or a request for changes if it changed the vote of the author on Code-Review, which
    * also dismisses the review that carried the previous vote.
    *
-   * @param metaRevId the commit of the meta ref of the change that the review was written in, which
-   *     the message of the review is named after.
+   * @param gerritReview the review, as read when it was posted.
    */
   private void export(
       Project.NameKey project,
       Change.Id changeId,
       Account.Id author,
       Optional<Integer> vote,
-      ObjectId metaRevId)
+      Review gerritReview)
       throws IOException {
     Optional<GHPullRequest> pr = pullRequestLinks.pullRequestOf(project, changeId);
     if (pr.isEmpty()) {
       return;
     }
-    ChangeNotes notes = changeNotesFactory.createChecked(project, changeId);
-    Optional<ChangeMessage> message =
-        notes.getChangeMessages().stream()
-            .filter(m -> m.getKey().uuid().equals(metaRevId.name()))
-            .findFirst();
-    if (message.isEmpty() || SyncedComments.GERRIT_TAG.equals(message.get().getTag())) {
-      return;
-    }
-
-    Set<String> added;
-    try (Repository repo = repoManager.openRepository(project)) {
-      added = addedCommentUuids(repo, metaRevId);
-    }
+    ChangeNotes notes = gerritReview.notes();
+    ChangeMessage message = gerritReview.message();
     ChangeCommentLinks links = commentLinks.read(project, changeId);
     List<HumanComment> comments =
-        notes.getHumanComments().values().stream()
-            .filter(c -> added.contains(c.key.uuid))
+        gerritReview.comments().stream()
             .filter(c -> links.gitHubIdOf(c.key.uuid).isEmpty())
-            .sorted(
-                Comparator.comparing((HumanComment c) -> c.key.filename)
-                    .thenComparingInt(c -> c.lineNbr))
             .toList();
 
     String repository = project.get();
@@ -240,7 +240,7 @@ public class GerritCommentExporter implements CommentAddedListener {
         urlFormatter.get().getChangeViewUrl(project, changeId).orElse("change " + changeId);
     String authorReference = referenceOf(author);
     List<String> body = new ArrayList<>();
-    String text = textOf(message.get().getMessage());
+    String text = textOf(message.getMessage());
     if (!text.isEmpty()) {
       body.add(text);
     }
@@ -292,7 +292,7 @@ public class GerritCommentExporter implements CommentAddedListener {
     Map<String, Long> newLinks = new HashMap<>();
     Optional<Long> voteReview = Optional.empty();
     String header = authorReference + " commented on [Gerrit](" + changeUrl + "):";
-    String messageId = message.get().getKey().uuid();
+    String messageId = message.getKey().uuid();
     if (!reviewComments.isEmpty() || !event.equals("COMMENT")) {
       JsonObject review = new JsonObject();
       review.addProperty("commit_id", head);
@@ -433,6 +433,37 @@ public class GerritCommentExporter implements CommentAddedListener {
       }
       cursor = pageInfo.get("endCursor").getAsString();
     }
+  }
+
+  /**
+   * Reads a review of a change: its message, which is named after the commit of the meta ref of the
+   * change that it was written in, and its comments, which are the ones that this commit adds.
+   *
+   * @return the review, unless it was imported from GitHub.
+   */
+  private Optional<Review> read(Project.NameKey project, Change.Id changeId, ObjectId metaRevId)
+      throws IOException {
+    ChangeNotes notes = changeNotesFactory.createChecked(project, changeId);
+    Optional<ChangeMessage> message =
+        notes.getChangeMessages().stream()
+            .filter(m -> m.getKey().uuid().equals(metaRevId.name()))
+            .findFirst();
+    if (message.isEmpty() || SyncedComments.GERRIT_TAG.equals(message.get().getTag())) {
+      return Optional.empty();
+    }
+
+    Set<String> added;
+    try (Repository repo = repoManager.openRepository(project)) {
+      added = addedCommentUuids(repo, metaRevId);
+    }
+    List<HumanComment> comments =
+        notes.getHumanComments().values().stream()
+            .filter(c -> added.contains(c.key.uuid))
+            .sorted(
+                Comparator.comparing((HumanComment c) -> c.key.filename)
+                    .thenComparingInt(c -> c.lineNbr))
+            .toList();
+    return Optional.of(new Review(notes, message.get(), comments));
   }
 
   /**
