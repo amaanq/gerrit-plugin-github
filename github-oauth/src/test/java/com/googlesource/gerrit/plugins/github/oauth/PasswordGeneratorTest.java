@@ -20,11 +20,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.util.Arrays;
+import java.util.EnumSet;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -53,6 +56,17 @@ public class PasswordGeneratorTest {
             "Generated password length doesn't equal to expected %d", PASSWORD_LENGTH_DEFAULT),
         token.length,
         PASSWORD_LENGTH_DEFAULT);
+  }
+
+  @Test
+  public void shouldGenerateKeyFileReadableOnlyByItsOwner() throws IOException {
+    assumeTrue(passwordPath.getFileSystem().supportedFileAttributeViews().contains("posix"));
+
+    assertTrue(objectUnderTest.generate(passwordPath));
+
+    assertEquals(
+        EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+        Files.getPosixFilePermissions(passwordPath));
   }
 
   @Test

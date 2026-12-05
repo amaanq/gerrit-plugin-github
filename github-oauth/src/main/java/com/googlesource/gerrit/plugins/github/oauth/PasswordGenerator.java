@@ -21,7 +21,10 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.SecureRandom;
+import java.util.EnumSet;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -38,6 +41,18 @@ public class PasswordGenerator {
    *     cannot be read, has invalid length or doesn't exist and cannot be created
    * @return {@code true} if password was generated, {@code false} if it already exists
    */
+  /** Creates an empty file that only its owner can read and write, where supported. */
+  private static void createOwnerOnlyFile(Path path) throws IOException {
+    if (path.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+      Files.createFile(
+          path,
+          PosixFilePermissions.asFileAttribute(
+              EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)));
+    } else {
+      Files.createFile(path);
+    }
+  }
+
   public boolean generate(Path passwordFilePath) {
     requireNonNull(passwordFilePath);
 
@@ -66,6 +81,7 @@ public class PasswordGenerator {
 
     byte[] token = generateToken();
     try {
+      createOwnerOnlyFile(passwordFilePath);
       Files.write(passwordFilePath, token);
       logger.info("Password was stored in {} file", passwordFilePath);
       return true;
