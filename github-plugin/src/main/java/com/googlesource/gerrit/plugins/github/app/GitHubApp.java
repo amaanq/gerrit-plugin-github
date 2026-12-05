@@ -137,10 +137,19 @@ public class GitHubApp {
 
   /** Returns whether a GitHub user is the App itself, as the author of comments for example. */
   public boolean isApp(GHUser user) throws IOException {
+    return isApp(user.getLogin(), user.getType());
+  }
+
+  /**
+   * Returns whether a GitHub user is the App itself.
+   *
+   * @param type the type of the user, such as User or Bot.
+   */
+  public boolean isApp(String login, String type) throws IOException {
     if (slug == null) {
       slug = appHub.getApp().getSlug();
     }
-    return "Bot".equals(user.getType()) && (slug + "[bot]").equals(user.getLogin());
+    return "Bot".equals(type) && (slug + "[bot]").equals(login);
   }
 
   /** Returns the GitHub API as the installation of the App that has access to a repository. */

@@ -27,6 +27,7 @@ import com.google.gerrit.extensions.api.GerritApi;
 import com.google.gerrit.extensions.api.changes.ChangeApi;
 import com.google.gerrit.extensions.api.changes.DraftInput;
 import com.google.gerrit.extensions.api.changes.ReviewInput;
+import com.google.gerrit.extensions.api.changes.ReviewInput.CommentInput;
 import com.google.gerrit.extensions.api.changes.ReviewInput.DraftHandling;
 import com.google.gerrit.extensions.client.Comment.Range;
 import com.google.gerrit.extensions.client.ListChangesOption;
@@ -283,6 +284,79 @@ public class GitHubCommentImporter {
       commentLinks.update(
           project, change, l -> drafts.forEach(draft -> l.link(draft.id(), draft.gitHubId())));
     }
+  }
+
+  /**
+   * Resolves or unresolves the thread on a change of a review thread of its pull request, by
+   * replying to its latest comment, unless it is already resolved or unresolved.
+   *
+   * @param repository the repository of the pull request, as owner/name.
+   * @param login the GitHub login of the user who resolved or unresolved the thread.
+   * @param commentIds the IDs of the review comments of the thread on GitHub.
+   */
+  public void importThreadResolution(
+      String repository,
+      int pullRequestNumber,
+      String login,
+      Collection<Long> commentIds,
+      boolean resolved)
+      throws IOException, RestApiException, ConfigInvalidException {
+    Project.NameKey project = Project.nameKey(repository);
+    GHPullRequest pr = gitHubApp.getRepository(repository).getPullRequest(pullRequestNumber);
+    Optional<Change.Id> change = pullRequestLinks.changeOf(project, pr);
+    if (change.isEmpty()) {
+      LOG.debug(
+          "Pull request {} of {} is not imported: ignoring thread", pullRequestNumber, repository);
+      return;
+    }
+    ChangeCommentLinks links = commentLinks.read(project, change.get());
+    List<String> linkedComments =
+        commentIds.stream().flatMap(id -> links.gerritUuidOf(id).stream()).toList();
+    if (linkedComments.isEmpty()) {
+      LOG.debug("Thread of {} is not imported: ignoring its resolution", commentIds);
+      return;
+    }
+
+    Poster poster = posterOf(project, change.get(), login);
+    try (ManualRequestContext ctx = requestContext.openAs(poster.account())) {
+      ChangeApi changeApi = gerritApi.changes().id(project.get(), change.get().get());
+      Map<String, CommentInfo> comments = new HashMap<>();
+      for (CommentInfo comment : changeApi.commentsRequest().getAsList()) {
+        comments.put(comment.id, comment);
+      }
+      Optional<CommentInfo> latest =
+          comments.values().stream()
+              .filter(c -> linkedComments.contains(rootOf(c, comments).id))
+              .max(Comparator.comparing(CommentInfo::getUpdated));
+      if (latest.isEmpty()) {
+        return;
+      }
+      boolean alreadyResolved = !Boolean.TRUE.equals(latest.get().unresolved);
+      if (alreadyResolved == resolved) {
+        return;
+      }
+
+      CommentInput reply = new CommentInput();
+      reply.inReplyTo = latest.get().id;
+      reply.side = latest.get().side;
+      reply.parent = latest.get().parent;
+      reply.line = latest.get().line;
+      reply.range = latest.get().range;
+      reply.unresolved = !resolved;
+      reply.message = poster.text("commented", resolved ? "Resolved." : "Unresolved.");
+      ReviewInput review = new ReviewInput();
+      review.tag = SyncedComments.GERRIT_TAG;
+      review.comments = Map.of(latest.get().path, List.of(reply));
+      changeApi.revision(latest.get().patchSet).review(review);
+    }
+  }
+
+  private static CommentInfo rootOf(CommentInfo comment, Map<String, CommentInfo> comments) {
+    CommentInfo root = comment;
+    while (root.inReplyTo != null && comments.containsKey(root.inReplyTo)) {
+      root = comments.get(root.inReplyTo);
+    }
+    return root;
   }
 
   /** Places a reply on GitHub in the thread of the comment it replies to on the change. */
