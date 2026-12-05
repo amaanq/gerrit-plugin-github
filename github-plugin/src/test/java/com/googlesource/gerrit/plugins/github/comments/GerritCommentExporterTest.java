@@ -29,9 +29,22 @@ public class GerritCommentExporterTest {
   }
 
   @Test
-  public void textOfMessageKeepsVotes() {
+  public void textOfMessageLeavesOutItsVotes() {
     assertThat(GerritCommentExporter.textOf("Patch Set 1: Code-Review+2 Verified+1\n\nShip it."))
-        .isEqualTo("**Code-Review+2 Verified+1**\n\nShip it.");
+        .isEqualTo("Ship it.");
+  }
+
+  @Test
+  public void textOfMessageLeavesOutVotesCopiedToLaterPatchSets() {
+    assertThat(
+            GerritCommentExporter.textOf(
+                "Patch Set 1: Code-Review+2\n\n"
+                    + "Copied votes on follow-up patch sets have been updated:\n"
+                    + "* Code-Review+2 has been copied to patch set 2 (copy condition:"
+                    + " \"is:MIN\").\n\n"
+                    + "(1 comment)\n\n"
+                    + "Ship it."))
+        .isEqualTo("Ship it.");
   }
 
   @Test
@@ -72,6 +85,30 @@ public class GerritCommentExporterTest {
     assertThat(
             GerritCommentExporter.changedVoteOf(
                 Map.of("Verified", approval(0)), Map.of("Code-Review", approval(1))))
+        .isEmpty();
+  }
+
+  @Test
+  public void changedVotesAreFormattedAsByGerrit() {
+    assertThat(
+            GerritCommentExporter.changedVotesOf(
+                Map.of(
+                    "Verified", approval(1),
+                    "Code-Review", approval(0),
+                    "Other", approval(null)),
+                Map.of(
+                    "Code-Review", approval(2),
+                    "Verified", approval(0),
+                    "Other", approval(1))))
+        .isEqualTo("-Verified Code-Review+2");
+  }
+
+  @Test
+  public void reviewWithoutChangedVotesHasNoVotes() {
+    assertThat(GerritCommentExporter.changedVotesOf(null, Map.of())).isEmpty();
+    assertThat(
+            GerritCommentExporter.changedVotesOf(
+                Map.of("Code-Review", approval(null)), Map.of("Code-Review", approval(1))))
         .isEmpty();
   }
 

@@ -35,6 +35,7 @@ import com.google.gerrit.server.config.UrlFormatter;
 import com.google.gerrit.server.git.GitRepositoryManager;
 import com.google.gerrit.server.git.WorkQueue;
 import com.google.gerrit.server.notedb.ChangeNotes;
+import com.google.gerrit.server.util.LabelVote;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -49,6 +50,7 @@ import com.googlesource.gerrit.plugins.github.git.GitHubAccounts;
 import com.googlesource.gerrit.plugins.github.git.PullRequestLinks;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -58,7 +60,6 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Future;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.eclipse.jgit.diff.RawText;
 import org.eclipse.jgit.lib.ObjectId;
@@ -86,9 +87,14 @@ import org.slf4j.LoggerFactory;
 public class GerritCommentExporter implements CommentAddedListener {
   private static final Logger LOG = LoggerFactory.getLogger(GerritCommentExporter.class);
 
-  private static final Pattern PATCH_SET_HEADER = Pattern.compile("^Patch Set \\d+:[ ]?(.*)$");
-  private static final Pattern COMMENT_COUNT =
-      Pattern.compile("^\\(\\d+ (?:inline )?comments?\\)$");
+  /**
+   * The paragraphs that Gerrit adds to the messages of reviews, around the text of the reviewer.
+   */
+  private static final Pattern PATCH_SET_HEADER = Pattern.compile("^Patch Set \\d+:");
+
+  private static final Pattern COMMENT_COUNT = Pattern.compile("^\\(\\d+ comments?\\)$");
+  private static final String COPIED_VOTES =
+      "Copied votes on follow-up patch sets have been updated:";
   private static final String CODE_REVIEW = "Code-Review";
 
   /** A review of a change: its message and its comments. */
@@ -152,6 +158,7 @@ public class GerritCommentExporter implements CommentAddedListener {
     Project.NameKey project = Project.nameKey(event.getChange().project);
     Change.Id change = Change.id(event.getChange()._number);
     Optional<Integer> vote = changedVoteOf(event.getOldApprovals(), event.getApprovals());
+    String votes = changedVotesOf(event.getOldApprovals(), event.getApprovals());
     String metaRevId = event.getChange().metaRevId;
     if (metaRevId == null) {
       LOG.warn("Comments of change {} have no meta revision: not posting them on GitHub", change);
@@ -177,7 +184,7 @@ public class GerritCommentExporter implements CommentAddedListener {
             .submit(
                 () -> {
                   try {
-                    export(project, change, author, vote, review.get());
+                    export(project, change, author, vote, votes, review.get());
                   } catch (Exception e) {
                     LOG.error("Cannot post comments of change {} on GitHub", change, e);
                   }
@@ -221,6 +228,7 @@ public class GerritCommentExporter implements CommentAddedListener {
       Change.Id changeId,
       Account.Id author,
       Optional<Integer> vote,
+      String votes,
       Review gerritReview)
       throws IOException {
     Optional<GHPullRequest> pr = pullRequestLinks.pullRequestOf(project, changeId);
@@ -241,6 +249,9 @@ public class GerritCommentExporter implements CommentAddedListener {
         urlFormatter.get().getChangeViewUrl(project, changeId).orElse("change " + changeId);
     String authorReference = referenceOf(author);
     List<String> body = new ArrayList<>();
+    if (!votes.isEmpty()) {
+      body.add(String.format(BotMessages.GERRIT_VOTES, votes));
+    }
     String text = textOf(message.getMessage());
     if (!text.isEmpty()) {
       body.add(text);
@@ -530,22 +541,48 @@ public class GerritCommentExporter implements CommentAddedListener {
   }
 
   /**
-   * Returns the text of a message on a change: the votes of its header, and its text without the
-   * count of comments that Gerrit adds.
+   * Returns the votes that a review changed, as Gerrit formats them in its messages, such as
+   * Code-Review+2 and -Verified for removed votes.
+   *
+   * <p>Gerrit gives the previous vote of every label, which is null when the review did not change
+   * it, and 0 when there was none.
+   */
+  @VisibleForTesting
+  static String changedVotesOf(
+      @Nullable Map<String, ApprovalInfo> oldApprovals, Map<String, ApprovalInfo> approvals) {
+    if (oldApprovals == null) {
+      return "";
+    }
+    List<String> votes = new ArrayList<>();
+    for (Map.Entry<String, ApprovalInfo> oldApproval : oldApprovals.entrySet()) {
+      if (oldApproval.getValue() == null || oldApproval.getValue().value == null) {
+        continue;
+      }
+      ApprovalInfo approval = approvals.get(oldApproval.getKey());
+      int value = approval == null || approval.value == null ? 0 : approval.value;
+      votes.add(LabelVote.create(oldApproval.getKey(), (short) value).format());
+    }
+    Collections.sort(votes);
+    return String.join(" ", votes);
+  }
+
+  /**
+   * Returns the text that the reviewer wrote in the message of a review, which Gerrit stores along
+   * with paragraphs of its own: the patch set and the votes, the votes copied to later patch sets,
+   * and the count of comments.
    */
   static String textOf(String message) {
     List<String> text = new ArrayList<>();
     List<String> paragraphs = Splitter.onPattern("\n\n+").trimResults().splitToList(message);
     for (int i = 0; i < paragraphs.size(); i++) {
       String paragraph = paragraphs.get(i);
-      Matcher header = PATCH_SET_HEADER.matcher(paragraph);
-      if (i == 0 && header.matches()) {
-        if (!header.group(1).isBlank()) {
-          text.add(String.format(BotMessages.GERRIT_VOTES, header.group(1).strip()));
-        }
-      } else if (!paragraph.isEmpty() && !COMMENT_COUNT.matcher(paragraph).matches()) {
-        text.add(paragraph);
+      if ((i == 0 && PATCH_SET_HEADER.matcher(paragraph).find())
+          || paragraph.isEmpty()
+          || paragraph.startsWith(COPIED_VOTES)
+          || COMMENT_COUNT.matcher(paragraph).matches()) {
+        continue;
       }
+      text.add(paragraph);
     }
     return String.join("\n\n", text);
   }
