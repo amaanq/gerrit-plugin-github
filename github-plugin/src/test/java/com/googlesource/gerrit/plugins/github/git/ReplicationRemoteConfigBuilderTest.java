@@ -41,7 +41,10 @@ public class ReplicationRemoteConfigBuilderTest {
     assertThat(actual.getString("remote", owner, "url")).isEqualTo(gitHubUrl + "/${name}.git");
     assertThat(actual.getStringList("remote", owner, "projects"))
         .isEqualTo(new String[] {repoName});
-    assertThat(actual.getString("remote", owner, "push")).isEqualTo("refs/*:refs/*");
+    assertThat(actual.getStringList("remote", owner, "push"))
+        .asList()
+        .containsExactly("refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+        .inOrder();
   }
 
   @Test
@@ -58,7 +61,10 @@ public class ReplicationRemoteConfigBuilderTest {
     assertThat(actual.getString("remote", owner, "url")).isEqualTo(gitHubUrl + "/${name}.git");
     assertThat(actual.getStringList("remote", owner, "projects"))
         .isEqualTo(new String[] {prevProject, repoName});
-    assertThat(actual.getString("remote", owner, "push")).isEqualTo("refs/*:refs/*");
+    assertThat(actual.getStringList("remote", owner, "push"))
+        .asList()
+        .containsExactly("refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+        .inOrder();
   }
 
   @Test
@@ -70,6 +76,19 @@ public class ReplicationRemoteConfigBuilderTest {
 
     assertThat(actual.getStringList("remote", owner, "projects"))
         .isEqualTo(new String[] {repoName});
+  }
+
+  @Test
+  public void shouldNarrowFormerDefaultPushRefSpec() throws Exception {
+    Config currentConfig = new Config();
+    currentConfig.setString("remote", owner, "push", "refs/*:refs/*");
+
+    Config actual = newReplicationRemoteConfigBuilder(currentConfig).build(repoName);
+
+    assertThat(actual.getStringList("remote", owner, "push"))
+        .asList()
+        .containsExactly("refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*")
+        .inOrder();
   }
 
   @Test

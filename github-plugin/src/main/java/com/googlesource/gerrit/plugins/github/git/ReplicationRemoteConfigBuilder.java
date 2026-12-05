@@ -14,6 +14,7 @@
 package com.googlesource.gerrit.plugins.github.git;
 
 import com.google.common.base.Strings;
+import com.google.common.collect.ImmutableList;
 import com.google.gerrit.extensions.registration.DynamicItem;
 import com.google.inject.Inject;
 import com.googlesource.gerrit.plugins.github.GitHubURL;
@@ -32,6 +33,17 @@ import org.eclipse.jgit.lib.Config;
  * installation, which {@link ReplicationCredentialsRefresher} renews before it expires.
  */
 class ReplicationRemoteConfigBuilder {
+  /**
+   * The refs to replicate: branches and tags, leaving out the refs that only make sense in Gerrit,
+   * such as changes.
+   */
+  static final ImmutableList<String> PUSH_REFSPECS =
+      ImmutableList.of("refs/heads/*:refs/heads/*", "refs/tags/*:refs/tags/*");
+
+  /** The refs that remotes replicated before, which included the refs of Gerrit. */
+  private static final ImmutableList<String> FORMER_PUSH_REFSPECS =
+      ImmutableList.of("refs/*:refs/*");
+
   private final String gitHubUrl;
   private final GitHubApp gitHubApp;
   private final DynamicItem<ReplicationRemotesApi> replicationConfigItem;
@@ -69,9 +81,24 @@ class ReplicationRemoteConfigBuilder {
       projects.add(repositoryName);
     }
     remoteConfig.setStringList("remote", remoteName, "projects", projects);
-    setRemoteConfigIfNotSet(remoteConfig, remoteName, "push", "refs/*:refs/*");
+    setDefaultPushRefSpecs(remoteConfig, remoteName);
 
     return remoteConfig;
+  }
+
+  /**
+   * Sets the refs that a remote replicates if they are not set, or if they are the ones that
+   * remotes used to replicate by default.
+   *
+   * @return whether the refs were set.
+   */
+  static boolean setDefaultPushRefSpecs(Config remoteConfig, String remoteName) {
+    List<String> push = List.of(remoteConfig.getStringList("remote", remoteName, "push"));
+    if (!push.isEmpty() && !push.equals(FORMER_PUSH_REFSPECS)) {
+      return false;
+    }
+    remoteConfig.setStringList("remote", remoteName, "push", PUSH_REFSPECS);
+    return true;
   }
 
   private static void setRemoteConfigIfNotSet(

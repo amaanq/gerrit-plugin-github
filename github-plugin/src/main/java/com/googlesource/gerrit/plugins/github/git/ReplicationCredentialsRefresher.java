@@ -22,10 +22,13 @@ import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.replication.api.ReplicationRemotesApi;
+import java.io.IOException;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.eclipse.jgit.lib.Config;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -107,8 +110,9 @@ public class ReplicationCredentialsRefresher implements LifecycleListener, Runna
   }
 
   private void refresh(ReplicationRemotesApi replicationRemotes, String remoteName) {
-    String[] projects =
-        replicationRemotes.get(remoteName).getStringList("remote", remoteName, "projects");
+    Config remoteConfig = replicationRemotes.get(remoteName);
+    narrowPushRefSpecs(replicationRemotes, remoteConfig, remoteName);
+    String[] projects = remoteConfig.getStringList("remote", remoteName, "projects");
     if (projects.length == 0) {
       LOG.warn("Replication remote {} has no projects: cannot renew its token", remoteName);
       return;
@@ -121,6 +125,29 @@ public class ReplicationCredentialsRefresher implements LifecycleListener, Runna
           gitHubApp.getInstallationToken(projects[0], TOKEN_MINIMUM_VALIDITY));
     } catch (Exception e) {
       LOG.error("Cannot renew the token of replication remote {}", remoteName, e);
+    }
+  }
+
+  /**
+   * Stops remotes that still replicate the refs that remotes used to replicate by default from
+   * replicating the refs of Gerrit, such as changes.
+   */
+  private static void narrowPushRefSpecs(
+      ReplicationRemotesApi replicationRemotes, Config remoteConfig, String remoteName) {
+    Config update = new Config();
+    update.setStringList(
+        "remote",
+        remoteName,
+        "push",
+        List.of(remoteConfig.getStringList("remote", remoteName, "push")));
+    if (!ReplicationRemoteConfigBuilder.setDefaultPushRefSpecs(update, remoteName)) {
+      return;
+    }
+    try {
+      replicationRemotes.update(update);
+      LOG.info("Replication remote {} now only replicates branches and tags", remoteName);
+    } catch (IOException e) {
+      LOG.error("Cannot narrow the refs that replication remote {} replicates", remoteName, e);
     }
   }
 
