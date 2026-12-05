@@ -187,6 +187,74 @@ public class PullRequestCommitMessageTest {
   }
 
   @Test
+  public void gathersTrailersMixedWithTheTextOfTheLastParagraph() {
+    assertThat(
+            format(
+                "Title",
+                null,
+                commit(
+                    AUTHOR,
+                    """
+                    First commit
+
+                    Fixes the thing.
+                    Signed-off-by: Author <author@example.com>
+                    """),
+                commit(OTHER, "Second commit")))
+        .isEqualTo(
+            """
+            Title
+
+            * First commit
+
+              Fixes the thing.
+
+            * Second commit
+
+            Signed-off-by: Author <author@example.com>
+            Co-authored-by: Other <other@example.com>
+            GitHub-Pull-Request: https://github.com/org/repo/pull/1
+            Change-Id: I0123456789abcdef0123456789abcdef01234567
+            """);
+  }
+
+  @Test
+  public void gathersTrailersAfterTextThatIsNotAscii() {
+    assertThat(
+            format(
+                "Title",
+                null,
+                commit(
+                    AUTHOR,
+                    """
+                    Fïrst cömmit ✓
+
+                    Bödy.
+
+                    Bug: 42
+                    Signed-off-by: Äuthor <author@example.com>
+                    """),
+                commit(OTHER, "Second commit")))
+        .isEqualTo(
+            """
+            Title
+
+            * Fïrst cömmit ✓
+
+              Bödy.
+
+              Bug: 42
+
+            * Second commit
+
+            Signed-off-by: Äuthor <author@example.com>
+            Co-authored-by: Other <other@example.com>
+            GitHub-Pull-Request: https://github.com/org/repo/pull/1
+            Change-Id: I0123456789abcdef0123456789abcdef01234567
+            """);
+  }
+
+  @Test
   public void creditsOtherAuthors() {
     assertThat(
             format(

@@ -14,19 +14,23 @@
 
 package com.googlesource.gerrit.plugins.github.git;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import com.google.common.base.Splitter;
 import com.google.common.base.Strings;
-import com.google.common.collect.ImmutableSet;
+import com.google.gerrit.common.FooterConstants;
 import com.google.gerrit.common.Nullable;
 import com.google.gerrit.entities.Change;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.eclipse.jgit.lib.PersonIdent;
+import org.eclipse.jgit.revwalk.FooterKey;
+import org.eclipse.jgit.revwalk.FooterLine;
 
 /**
  * Formats the message of the squashed commit of a pull request.
@@ -44,12 +48,8 @@ final class PullRequestCommitMessage {
   /** A commit of a pull request. */
   record Commit(PersonIdent author, String message) {}
 
-  private static final String CHANGE_ID = "Change-Id";
-  private static final String CO_AUTHORED_BY = "Co-authored-by";
-  private static final ImmutableSet<String> GATHERED_TRAILERS =
-      ImmutableSet.of("signed-off-by", "co-authored-by");
-  private static final Pattern TRAILER = Pattern.compile("^([A-Za-z0-9][A-Za-z0-9-]*): .*$");
-  private static final Pattern EMAIL = Pattern.compile("<([^>]*)>");
+  private static final FooterKey CO_AUTHORED_BY = new FooterKey("Co-authored-by");
+  private static final FooterKey SIGNED_OFF_BY = new FooterKey("Signed-off-by");
   private static final Pattern HTML_COMMENT = Pattern.compile("<!--.*?-->", Pattern.DOTALL);
 
   /** The line that "gh stack" adds to the description of the pull requests it creates. */
@@ -82,7 +82,7 @@ final class PullRequestCommitMessage {
       if (!isSameIdentity(author, commit.author())) {
         addTrailer(
             trailers,
-            CO_AUTHORED_BY
+            CO_AUTHORED_BY.getName()
                 + ": "
                 + commit.author().getName()
                 + " <"
@@ -105,7 +105,8 @@ final class PullRequestCommitMessage {
         .append(": ")
         .append(url)
         .append("\n")
-        .append("Change-Id: ")
+        .append(FooterConstants.CHANGE_ID.getName())
+        .append(": ")
         .append(changeKey)
         .append("\n")
         .toString();
@@ -119,29 +120,32 @@ final class PullRequestCommitMessage {
    */
   private static String liftTrailers(
       String commitMessage, PersonIdent author, Map<String, String> trailers) {
-    int lastParagraph = commitMessage.lastIndexOf("\n\n");
-    if (lastParagraph < 0) {
-      return commitMessage;
+    // The offsets of footers are in the bytes of the message.
+    byte[] message = commitMessage.getBytes(UTF_8);
+    List<FooterLine> lifted = new ArrayList<>();
+    for (FooterLine footer : FooterLine.fromMessage(message)) {
+      if (footer.matches(CO_AUTHORED_BY) && isSameIdentity(author, footer)) {
+        lifted.add(footer);
+      } else if (footer.matches(CO_AUTHORED_BY) || footer.matches(SIGNED_OFF_BY)) {
+        addTrailer(trailers, footer.getKey() + ": " + footer.getValue());
+        lifted.add(footer);
+      } else if (footer.matches(FooterConstants.CHANGE_ID)) {
+        lifted.add(footer);
+      }
     }
-    List<String> lines = Splitter.on('\n').splitToList(commitMessage.substring(lastParagraph + 2));
-    if (!lines.stream().allMatch(line -> TRAILER.matcher(line).matches())) {
+    if (lifted.isEmpty()) {
       return commitMessage;
     }
 
-    List<String> keptLines = new ArrayList<>();
-    for (String line : lines) {
-      String key = line.substring(0, line.indexOf(':'));
-      if (key.equalsIgnoreCase(CO_AUTHORED_BY) && isSameIdentity(author, line)) {
-        continue;
-      }
-      if (GATHERED_TRAILERS.contains(key.toLowerCase(Locale.ROOT))) {
-        addTrailer(trailers, line);
-      } else if (!key.equalsIgnoreCase(CHANGE_ID)) {
-        keptLines.add(line);
-      }
+    ByteArrayOutputStream kept = new ByteArrayOutputStream(message.length);
+    int start = 0;
+    for (FooterLine footer : lifted) {
+      kept.write(message, start, footer.getStartOffset() - start);
+      // Footers end before the end of their line.
+      start = Math.min(message.length, footer.getEndOffset() + 1);
     }
-    String text = commitMessage.substring(0, lastParagraph).strip();
-    return keptLines.isEmpty() ? text : text + "\n\n" + String.join("\n", keptLines);
+    kept.write(message, start, message.length - start);
+    return new String(kept.toByteArray(), UTF_8).strip();
   }
 
   private static void addTrailer(Map<String, String> trailers, String trailer) {
@@ -153,9 +157,8 @@ final class PullRequestCommitMessage {
         || author.getName().equals(other.getName());
   }
 
-  private static boolean isSameIdentity(PersonIdent author, String coAuthoredBy) {
-    Matcher email = EMAIL.matcher(coAuthoredBy);
-    return email.find() && author.getEmailAddress().equalsIgnoreCase(email.group(1));
+  private static boolean isSameIdentity(PersonIdent author, FooterLine coAuthoredBy) {
+    return author.getEmailAddress().equalsIgnoreCase(coAuthoredBy.getEmailAddress());
   }
 
   /**
