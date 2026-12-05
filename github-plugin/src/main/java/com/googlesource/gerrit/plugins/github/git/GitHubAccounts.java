@@ -51,6 +51,13 @@ public class GitHubAccounts {
     return accountImporter.importAccount(user.login, user.name, user.email);
   }
 
+  /** Returns the login of the GitHub user of an account, if it has one. */
+  public Optional<String> loginOf(Account.Id account) throws IOException {
+    return externalIds.byAccount(account, ExternalId.SCHEME_GERRIT).stream()
+        .map(id -> id.key().id())
+        .findFirst();
+  }
+
   /** Returns the account of a GitHub user, if the user has one. */
   public Optional<Account.Id> find(String login) throws IOException {
     return externalIds

@@ -1,0 +1,516 @@
+// Copyright (C) 2026 The Android Open Source Project
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package com.googlesource.gerrit.plugins.github.comments;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+import com.google.common.base.Splitter;
+import com.google.gerrit.entities.Account;
+import com.google.gerrit.entities.Change;
+import com.google.gerrit.entities.ChangeMessage;
+import com.google.gerrit.entities.HumanComment;
+import com.google.gerrit.entities.Patch;
+import com.google.gerrit.entities.PatchSet;
+import com.google.gerrit.entities.Project;
+import com.google.gerrit.extensions.events.CommentAddedListener;
+import com.google.gerrit.extensions.registration.DynamicItem;
+import com.google.gerrit.server.account.AccountCache;
+import com.google.gerrit.server.account.AccountState;
+import com.google.gerrit.server.config.UrlFormatter;
+import com.google.gerrit.server.git.GitRepositoryManager;
+import com.google.gerrit.server.git.WorkQueue;
+import com.google.gerrit.server.notedb.ChangeNotes;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.inject.Inject;
+import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
+import com.googlesource.gerrit.plugins.github.git.GitHubAccounts;
+import com.googlesource.gerrit.plugins.github.git.PullRequestLinks;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.eclipse.jgit.diff.RawText;
+import org.eclipse.jgit.lib.ObjectId;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.treewalk.EmptyTreeIterator;
+import org.eclipse.jgit.treewalk.TreeWalk;
+import org.eclipse.jgit.treewalk.filter.TreeFilter;
+import org.kohsuke.github.GHPullRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Posts the comments made on changes on Gerrit on the pull requests that the changes are imported
+ * from, as the GitHub App, mentioning their authors.
+ *
+ * <p>Messages are posted on the conversation of the pull request. Comments on lines are posted as a
+ * review of the head of the pull request when they are on a patch set with the same tree, on lines
+ * of the diff of the pull request, which are the only lines that GitHub takes comments on, and are
+ * quoted in the review otherwise. Replies to comments that are linked to review comments are posted
+ * as replies to the review comments.
+ */
+@Singleton
+public class GerritCommentExporter implements CommentAddedListener {
+  private static final Logger LOG = LoggerFactory.getLogger(GerritCommentExporter.class);
+
+  private static final Pattern PATCH_SET_HEADER = Pattern.compile("^Patch Set \\d+:[ ]?(.*)$");
+  private static final Pattern COMMENT_COUNT =
+      Pattern.compile("^\\(\\d+ (?:inline )?comments?\\)$");
+  private static final int PAGE_SIZE = 100;
+  private static final int MAX_FILE_PAGES = 30;
+
+  private final PullRequestLinks pullRequestLinks;
+  private final ChangeNotes.Factory changeNotesFactory;
+  private final GitRepositoryManager repoManager;
+  private final GitHubAppApi api;
+  private final GitHubAccounts gitHubAccounts;
+  private final AccountCache accountCache;
+  private final GitHubAppAccount appAccount;
+  private final CommentLinks commentLinks;
+  private final DynamicItem<UrlFormatter> urlFormatter;
+  private final WorkQueue workQueue;
+
+  @Inject
+  GerritCommentExporter(
+      PullRequestLinks pullRequestLinks,
+      ChangeNotes.Factory changeNotesFactory,
+      GitRepositoryManager repoManager,
+      GitHubAppApi api,
+      GitHubAccounts gitHubAccounts,
+      AccountCache accountCache,
+      GitHubAppAccount appAccount,
+      CommentLinks commentLinks,
+      DynamicItem<UrlFormatter> urlFormatter,
+      WorkQueue workQueue) {
+    this.pullRequestLinks = pullRequestLinks;
+    this.changeNotesFactory = changeNotesFactory;
+    this.repoManager = repoManager;
+    this.api = api;
+    this.gitHubAccounts = gitHubAccounts;
+    this.accountCache = accountCache;
+    this.appAccount = appAccount;
+    this.commentLinks = commentLinks;
+    this.urlFormatter = urlFormatter;
+    this.workQueue = workQueue;
+  }
+
+  @Override
+  public void onCommentAdded(CommentAddedListener.Event event) {
+    Account.Id author = Account.id(event.getWho()._accountId);
+    if (isAppAccount(author)) {
+      return;
+    }
+    Project.NameKey project = Project.nameKey(event.getChange().project);
+    Change.Id change = Change.id(event.getChange()._number);
+    String metaRevId = event.getChange().metaRevId;
+    if (metaRevId == null) {
+      LOG.warn("Comments of change {} have no meta revision: not posting them on GitHub", change);
+      return;
+    }
+    // Posting on GitHub in the background, so that GitHub does not hold up Gerrit.
+    @SuppressWarnings("unused")
+    Future<?> possiblyIgnoredError =
+        workQueue
+            .getDefaultQueue()
+            .submit(
+                () -> {
+                  try {
+                    export(project, change, author, ObjectId.fromString(metaRevId));
+                  } catch (Exception e) {
+                    LOG.error("Cannot post comments of change {} on GitHub", change, e);
+                  }
+                });
+  }
+
+  private boolean isAppAccount(Account.Id account) {
+    try {
+      return account.equals(appAccount.getId());
+    } catch (IllegalStateException e) {
+      return false;
+    }
+  }
+
+  /**
+   * Posts the latest message of an author on a change, and its comments, on its pull request.
+   *
+   * @param metaRevId the commit of the meta ref of the change that the review was written in, which
+   *     the message of the review is named after.
+   */
+  private void export(
+      Project.NameKey project, Change.Id changeId, Account.Id author, ObjectId metaRevId)
+      throws IOException {
+    Optional<GHPullRequest> pr = pullRequestLinks.pullRequestOf(project, changeId);
+    if (pr.isEmpty()) {
+      return;
+    }
+    ChangeNotes notes = changeNotesFactory.createChecked(project, changeId);
+    Optional<ChangeMessage> message =
+        notes.getChangeMessages().stream()
+            .filter(m -> m.getKey().uuid().equals(metaRevId.name()))
+            .findFirst();
+    if (message.isEmpty() || SyncedComments.GERRIT_TAG.equals(message.get().getTag())) {
+      return;
+    }
+
+    Set<String> added;
+    try (Repository repo = repoManager.openRepository(project)) {
+      added = addedCommentUuids(repo, metaRevId);
+    }
+    ChangeCommentLinks links = commentLinks.read(project, changeId);
+    List<HumanComment> comments =
+        notes.getHumanComments().values().stream()
+            .filter(c -> added.contains(c.key.uuid))
+            .filter(c -> links.gitHubIdOf(c.key.uuid).isEmpty())
+            .sorted(
+                Comparator.comparing((HumanComment c) -> c.key.filename)
+                    .thenComparingInt(c -> c.lineNbr))
+            .toList();
+
+    String repository = project.get();
+    int number = pr.get().getNumber();
+    String changeUrl =
+        urlFormatter.get().getChangeViewUrl(project, changeId).orElse("change " + changeId);
+    String authorReference = referenceOf(author);
+    List<String> body = new ArrayList<>();
+    String text = textOf(message.get().getMessage());
+    if (!text.isEmpty()) {
+      body.add(text);
+    }
+    List<HumanComment> replies = new ArrayList<>();
+    Map<HumanComment, JsonObject> reviewComments = new LinkedHashMap<>();
+
+    String head = pr.get().getHead().getSha();
+    ObjectId headTree = treeOf(repository, head);
+    Map<String, DiffHunks> hunksByPath = hunksOf(repository, number);
+    try (Repository repo = repoManager.openRepository(project);
+        RevWalk walk = new RevWalk(repo)) {
+      for (HumanComment comment : comments) {
+        if (Patch.PATCHSET_LEVEL.equals(comment.key.filename)) {
+          body.add(comment.message);
+          continue;
+        }
+        if (comment.parentUuid != null && links.gitHubIdOf(comment.parentUuid).isPresent()) {
+          replies.add(comment);
+          continue;
+        }
+        PatchSet patchSet = notes.getPatchSets().get(PatchSet.id(changeId, comment.key.patchSetId));
+        boolean onHead =
+            patchSet != null && walk.parseCommit(patchSet.commitId()).getTree().equals(headTree);
+        Optional<JsonObject> reviewComment =
+            onHead ? placeOnLine(comment, hunksByPath) : Optional.empty();
+        if (reviewComment.isPresent()) {
+          reviewComments.put(comment, reviewComment.get());
+        } else {
+          body.add(quoted(repo, walk, patchSet, comment));
+        }
+      }
+    }
+
+    Map<String, Long> newLinks = new HashMap<>();
+    String header = authorReference + " commented on [Gerrit](" + changeUrl + "):";
+    String messageId = message.get().getKey().uuid();
+    if (!reviewComments.isEmpty()) {
+      JsonObject review = new JsonObject();
+      review.addProperty("commit_id", head);
+      review.addProperty("event", "COMMENT");
+      review.addProperty("body", SyncedComments.markFromGerrit(join(header, body), messageId));
+      JsonArray reviewCommentArray = new JsonArray();
+      reviewComments.values().forEach(reviewCommentArray::add);
+      review.add("comments", reviewCommentArray);
+      long reviewId =
+          api.request(repository, "POST", pullPath(repository, number) + "/reviews", review)
+              .getAsJsonObject()
+              .get("id")
+              .getAsLong();
+      for (JsonElement posted :
+          api.request(
+                  repository,
+                  "GET",
+                  pullPath(repository, number) + "/reviews/" + reviewId + "/comments?per_page=100",
+                  null)
+              .getAsJsonArray()) {
+        JsonObject postedComment = posted.getAsJsonObject();
+        SyncedComments.gerritIdOf(postedComment.get("body").getAsString())
+            .ifPresent(uuid -> newLinks.put(uuid, postedComment.get("id").getAsLong()));
+      }
+    } else if (!body.isEmpty()) {
+      JsonObject comment = new JsonObject();
+      comment.addProperty("body", SyncedComments.markFromGerrit(join(header, body), messageId));
+      api.request(
+          repository, "POST", "/repos/" + repository + "/issues/" + number + "/comments", comment);
+    }
+
+    for (HumanComment reply : replies) {
+      JsonObject comment = new JsonObject();
+      comment.addProperty(
+          "body",
+          SyncedComments.markFromGerrit(
+              authorReference + " replied on [Gerrit](" + changeUrl + "):\n\n" + reply.message,
+              reply.key.uuid));
+      long id =
+          api.request(
+                  repository,
+                  "POST",
+                  pullPath(repository, number)
+                      + "/comments/"
+                      + links.gitHubIdOf(reply.parentUuid).get()
+                      + "/replies",
+                  comment)
+              .getAsJsonObject()
+              .get("id")
+              .getAsLong();
+      newLinks.put(reply.key.uuid, id);
+    }
+
+    if (!newLinks.isEmpty()) {
+      commentLinks.update(project, changeId, l -> newLinks.forEach(l::link));
+    }
+  }
+
+  /**
+   * Returns the UUIDs of the comments that a commit of the meta ref of a change adds, which are the
+   * comments of the review it was written for, as the comments of each patch set are in a note of
+   * its commit.
+   */
+  private static Set<String> addedCommentUuids(Repository repo, ObjectId metaCommit)
+      throws IOException {
+    Set<String> added = new HashSet<>();
+    try (RevWalk walk = new RevWalk(repo);
+        TreeWalk treeWalk = new TreeWalk(repo)) {
+      RevCommit commit = walk.parseCommit(metaCommit);
+      if (commit.getParentCount() == 0) {
+        treeWalk.addTree(new EmptyTreeIterator());
+      } else {
+        treeWalk.addTree(walk.parseCommit(commit.getParent(0)).getTree());
+      }
+      treeWalk.addTree(commit.getTree());
+      treeWalk.setRecursive(true);
+      treeWalk.setFilter(TreeFilter.ANY_DIFF);
+      while (treeWalk.next()) {
+        Set<String> uuids = commentUuidsOf(repo, treeWalk.getObjectId(1));
+        uuids.removeAll(commentUuidsOf(repo, treeWalk.getObjectId(0)));
+        added.addAll(uuids);
+      }
+    }
+    return added;
+  }
+
+  private static Set<String> commentUuidsOf(Repository repo, ObjectId note) throws IOException {
+    Set<String> uuids = new HashSet<>();
+    if (note.equals(ObjectId.zeroId())) {
+      return uuids;
+    }
+    JsonElement json = JsonParser.parseString(new String(repo.open(note).getCachedBytes(), UTF_8));
+    if (json.isJsonObject() && json.getAsJsonObject().has("comments")) {
+      for (JsonElement comment : json.getAsJsonObject().getAsJsonArray("comments")) {
+        uuids.add(comment.getAsJsonObject().getAsJsonObject("key").get("uuid").getAsString());
+      }
+    }
+    return uuids;
+  }
+
+  /**
+   * Returns the text of a message on a change: the votes of its header, and its text without the
+   * count of comments that Gerrit adds.
+   */
+  static String textOf(String message) {
+    List<String> text = new ArrayList<>();
+    List<String> paragraphs = Splitter.onPattern("\n\n+").trimResults().splitToList(message);
+    for (int i = 0; i < paragraphs.size(); i++) {
+      String paragraph = paragraphs.get(i);
+      Matcher header = PATCH_SET_HEADER.matcher(paragraph);
+      if (i == 0 && header.matches()) {
+        if (!header.group(1).isBlank()) {
+          text.add("**" + header.group(1).strip() + "**");
+        }
+      } else if (!paragraph.isEmpty() && !COMMENT_COUNT.matcher(paragraph).matches()) {
+        text.add(paragraph);
+      }
+    }
+    return String.join("\n\n", text);
+  }
+
+  /**
+   * Returns a review comment for GitHub for a comment on the lines of the head of the pull request,
+   * if the lines are in its diff, or the last of them is.
+   */
+  private static Optional<JsonObject> placeOnLine(
+      HumanComment comment, Map<String, DiffHunks> hunksByPath) {
+    DiffHunks hunks = hunksByPath.get(comment.key.filename);
+    if (hunks == null || comment.lineNbr <= 0 || comment.side < 0 || comment.side > 1) {
+      return Optional.empty();
+    }
+    boolean left = comment.side == 0;
+    int last = lastLineOf(comment);
+    int first = comment.range != null ? Math.min(comment.range.startLine, last) : last;
+    if (!hunks.contains(left, first, last)) {
+      if (!hunks.contains(left, last, last)) {
+        return Optional.empty();
+      }
+      first = last;
+    }
+
+    JsonObject reviewComment = new JsonObject();
+    reviewComment.addProperty("path", comment.key.filename);
+    reviewComment.addProperty("side", left ? "LEFT" : "RIGHT");
+    reviewComment.addProperty("line", last);
+    if (first < last) {
+      reviewComment.addProperty("start_side", left ? "LEFT" : "RIGHT");
+      reviewComment.addProperty("start_line", first);
+    }
+    reviewComment.addProperty(
+        "body", SyncedComments.markFromGerrit(comment.message, comment.key.uuid));
+    return Optional.of(reviewComment);
+  }
+
+  /** Returns the last line of a comment, which ranges end on when they end after it. */
+  private static int lastLineOf(HumanComment comment) {
+    if (comment.range == null) {
+      return comment.lineNbr;
+    }
+    return comment.range.endChar == 0 && comment.range.endLine > comment.range.startLine
+        ? comment.range.endLine - 1
+        : comment.range.endLine;
+  }
+
+  /** Returns the text of a comment that cannot be on its lines on GitHub, quoting them. */
+  private static String quoted(
+      Repository repo, RevWalk walk, PatchSet patchSet, HumanComment comment) throws IOException {
+    StringBuilder text = new StringBuilder("On ");
+    boolean magic = Patch.isMagic(comment.key.filename);
+    text.append(
+        Patch.COMMIT_MSG.equals(comment.key.filename)
+            ? "the commit message"
+            : "`" + comment.key.filename + "`");
+    if (comment.lineNbr > 0) {
+      int first = comment.range != null ? comment.range.startLine : comment.lineNbr;
+      int last = Math.max(first, lastLineOf(comment));
+      text.append(first == last ? " line " + last : " lines " + first + "-" + last);
+      if (comment.side == 0) {
+        text.append(" of the base");
+      }
+      text.append(" of patch set ").append(comment.key.patchSetId).append(":\n\n");
+      if (!magic && patchSet != null) {
+        List<String> lines = linesOf(repo, walk, patchSet, comment, first, last);
+        for (String line : lines) {
+          text.append("> ").append(line).append('\n');
+        }
+        if (!lines.isEmpty()) {
+          text.append('\n');
+        }
+      }
+    } else {
+      text.append(" of patch set ").append(comment.key.patchSetId).append(":\n\n");
+    }
+    return text.append(comment.message).toString();
+  }
+
+  private static List<String> linesOf(
+      Repository repo, RevWalk walk, PatchSet patchSet, HumanComment comment, int first, int last)
+      throws IOException {
+    RevCommit commit = walk.parseCommit(patchSet.commitId());
+    if (comment.side == 0) {
+      if (commit.getParentCount() == 0) {
+        return List.of();
+      }
+      commit = walk.parseCommit(commit.getParent(0));
+    }
+    try (TreeWalk treeWalk = TreeWalk.forPath(repo, comment.key.filename, commit.getTree())) {
+      if (treeWalk == null) {
+        return List.of();
+      }
+      RawText text = new RawText(repo.open(treeWalk.getObjectId(0)).getCachedBytes());
+      List<String> lines = new ArrayList<>();
+      for (int line = first; line <= last && line <= text.size(); line++) {
+        lines.add(text.getString(line - 1));
+      }
+      return lines;
+    }
+  }
+
+  private ObjectId treeOf(String repository, String commit) throws IOException {
+    return ObjectId.fromString(
+        api.request(repository, "GET", "/repos/" + repository + "/git/commits/" + commit, null)
+            .getAsJsonObject()
+            .getAsJsonObject("tree")
+            .get("sha")
+            .getAsString());
+  }
+
+  /** Returns the hunks of the diff of each file of a pull request that GitHub has a patch for. */
+  private Map<String, DiffHunks> hunksOf(String repository, int number) throws IOException {
+    Map<String, DiffHunks> hunksByPath = new HashMap<>();
+    for (int page = 1; page <= MAX_FILE_PAGES; page++) {
+      JsonArray files =
+          api.request(
+                  repository,
+                  "GET",
+                  pullPath(repository, number) + "/files?per_page=" + PAGE_SIZE + "&page=" + page,
+                  null)
+              .getAsJsonArray();
+      for (JsonElement file : files) {
+        JsonObject fileObject = file.getAsJsonObject();
+        if (fileObject.has("patch")) {
+          hunksByPath.put(
+              fileObject.get("filename").getAsString(),
+              DiffHunks.parse(fileObject.get("patch").getAsString()));
+        }
+      }
+      if (files.size() < PAGE_SIZE) {
+        break;
+      }
+    }
+    return hunksByPath;
+  }
+
+  /** Returns how comments of an account mention its author: its GitHub user, or its name. */
+  private String referenceOf(Account.Id account) throws IOException {
+    Optional<String> login = gitHubAccounts.loginOf(account);
+    if (login.isPresent()) {
+      return "@" + login.get();
+    }
+    return "**"
+        + accountCache
+            .get(account)
+            .map(AccountState::account)
+            .map(a -> a.fullName() != null ? a.fullName() : "Account " + account)
+            .orElse("Account " + account)
+        + "**";
+  }
+
+  private static String pullPath(String repository, int number) {
+    return "/repos/" + repository + "/pulls/" + number;
+  }
+
+  private static String join(String header, List<String> body) {
+    return body.isEmpty() ? header : header + "\n\n" + String.join("\n\n", body);
+  }
+}

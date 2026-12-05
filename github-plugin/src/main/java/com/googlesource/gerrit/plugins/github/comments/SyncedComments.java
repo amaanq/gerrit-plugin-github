@@ -14,6 +14,11 @@
 
 package com.googlesource.gerrit.plugins.github.comments;
 
+import com.google.common.base.Strings;
+import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /** Conventions of the comments synchronized between Gerrit and GitHub. */
 public final class SyncedComments {
   /** The tag of the reviews posted on changes for comments made on GitHub. */
@@ -25,11 +30,20 @@ public final class SyncedComments {
    */
   static final String GITHUB_MARKER = "<!-- gerrit:";
 
+  private static final Pattern GITHUB_MARKER_PATTERN =
+      Pattern.compile(Pattern.quote(GITHUB_MARKER) + "(\\S+) -->");
+
   private SyncedComments() {}
 
   /** Returns whether a comment on GitHub was posted for a comment made on Gerrit. */
   public static boolean isFromGerrit(String gitHubBody) {
     return gitHubBody != null && gitHubBody.contains(GITHUB_MARKER);
+  }
+
+  /** Returns the ID of the comment made on Gerrit that a comment on GitHub was posted for. */
+  static Optional<String> gerritIdOf(String gitHubBody) {
+    Matcher marker = GITHUB_MARKER_PATTERN.matcher(Strings.nullToEmpty(gitHubBody));
+    return marker.find() ? Optional.of(marker.group(1)) : Optional.empty();
   }
 
   /** Returns the body of a comment on GitHub, marked as posted for a comment made on Gerrit. */
