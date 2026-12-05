@@ -73,8 +73,7 @@ public class WebhookServlet extends HttpServlet {
 
   private final Gson gson;
 
-  private final Map<String, WebhookEventHandler<? extends GHEventPayload>> handlerByName =
-      new ConcurrentHashMap<>();
+  private final Map<String, WebhookEventHandler<?>> handlerByName = new ConcurrentHashMap<>();
   private final Injector injector;
   private final GitHubConfig config;
 
@@ -95,13 +94,13 @@ public class WebhookServlet extends HttpServlet {
     this.appAccount = appAccount;
   }
 
-  private WebhookEventHandler<? extends GHEventPayload> getWebhookHandler(String name) {
+  private WebhookEventHandler<?> getWebhookHandler(String name) {
     if (name == null) {
       logger.error("Null event name: cannot find any handler for it");
       return null;
     }
 
-    WebhookEventHandler<? extends GHEventPayload> handler = handlerByName.get(name);
+    WebhookEventHandler<?> handler = handlerByName.get(name);
     if (handler != null) {
       return handler;
     }
@@ -109,7 +108,7 @@ public class WebhookServlet extends HttpServlet {
     try {
       String className = eventClassName(name);
       Class<?> clazz = Class.forName(className);
-      handler = (WebhookEventHandler<? extends GHEventPayload>) injector.getInstance(clazz);
+      handler = (WebhookEventHandler<?>) injector.getInstance(clazz);
       handlerByName.put(name, handler);
       logger.info("Loaded {}", clazz.getName());
     } catch (ClassNotFoundException e) {
@@ -142,8 +141,7 @@ public class WebhookServlet extends HttpServlet {
       return;
     }
 
-    WebhookEventHandler<? extends GHEventPayload> handler =
-        getWebhookHandler(req.getHeader("X-Github-Event"));
+    WebhookEventHandler<?> handler = getWebhookHandler(req.getHeader("X-Github-Event"));
     if (handler == null) {
       // GitHub sends some events to every GitHub App, such as installation events.
       resp.setStatus(SC_NO_CONTENT);
@@ -177,10 +175,20 @@ public class WebhookServlet extends HttpServlet {
     }
   }
 
-  private <T extends GHEventPayload> boolean callHandler(
-      WebhookEventHandler<T> handler, String jsonBody) throws IOException {
+  /**
+   * Calls a handler with the payload of an event, parsed by github-api if it supports the event, or
+   * as plain JSON otherwise.
+   */
+  private <T> boolean callHandler(WebhookEventHandler<T> handler, String jsonBody)
+      throws IOException {
+    Class<T> type = handler.getPayloadType();
     T payload =
-        GitHub.offline().parseEventPayload(new StringReader(jsonBody), handler.getPayloadType());
+        GHEventPayload.class.isAssignableFrom(type)
+            ? type.cast(
+                GitHub.offline()
+                    .parseEventPayload(
+                        new StringReader(jsonBody), type.asSubclass(GHEventPayload.class)))
+            : gson.fromJson(jsonBody, type);
     if (payload != null) {
       return handler.doAction(payload);
     }
