@@ -16,6 +16,7 @@ package com.googlesource.gerrit.plugins.github.oauth;
 
 import com.google.common.io.ByteStreams;
 import com.google.inject.Inject;
+import com.google.inject.Singleton;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
@@ -37,6 +38,7 @@ import org.kohsuke.github.connector.GitHubConnectorResponse;
  * Connects to GitHub through the Java HTTP client, which unlike {@link java.net.HttpURLConnection}
  * supports the PATCH requests that GitHub uses to update issues and pull requests.
  */
+@Singleton
 public class GitHubHttpConnector implements GitHubConnector {
   private final HttpClient client;
   private final Duration readTimeout;
