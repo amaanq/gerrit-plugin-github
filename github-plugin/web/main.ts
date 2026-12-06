@@ -16,9 +16,13 @@
  */
 import '@gerritcodereview/typescript-api/gerrit';
 import './gr-github-oauth-progress';
+import {GitHubChecksProvider} from './gr-github-checks';
 
 window.Gerrit.install(plugin => {
   plugin.registerCustomComponent('auth-link', 'gr-github-oauth-progress', {
     replace: true,
   });
+  plugin
+    .checks()
+    .register(new GitHubChecksProvider(plugin), {fetchPollingIntervalSeconds: 30});
 });

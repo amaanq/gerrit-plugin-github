@@ -26,6 +26,7 @@ import com.google.gerrit.extensions.restapi.RestApiModule;
 import com.google.gerrit.extensions.webui.TopMenu;
 import com.google.gerrit.lifecycle.LifecycleModule;
 import com.google.gerrit.server.account.GroupBackend;
+import com.google.gerrit.server.change.RevisionResource;
 import com.google.gerrit.server.events.EventListener;
 import com.google.gerrit.server.git.validators.CommitValidationListener;
 import com.google.gerrit.server.project.ProjectResource;
@@ -35,6 +36,7 @@ import com.google.inject.Scopes;
 import com.google.inject.assistedinject.FactoryModuleBuilder;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
 import com.googlesource.gerrit.plugins.github.ci.CiTrigger;
+import com.googlesource.gerrit.plugins.github.ci.GetCiRuns;
 import com.googlesource.gerrit.plugins.github.comments.GerritCommentExporter;
 import com.googlesource.gerrit.plugins.github.git.ImportedChangeValidator;
 import com.googlesource.gerrit.plugins.github.git.PullRequestUpdater;
@@ -87,6 +89,7 @@ public class GuiceModule extends AbstractModule {
           @Override
           protected void configure() {
             get(ProjectResource.PROJECT_KIND, "replication").to(ListProjectReplicationStatus.class);
+            get(RevisionResource.REVISION_KIND, "ci-runs").to(GetCiRuns.class);
           }
         });
 

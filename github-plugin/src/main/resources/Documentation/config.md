@@ -301,3 +301,6 @@ and their result is posted without a vote, for someone to vote by hand. The
 patch set is compared with the branch that it targets, so the changes that it
 is based on and the old paths of renamed files count. Can be repeated.\
 Default: .github
+
+The Checks tab of each change shows the check runs of its patch sets on
+GitHub.
