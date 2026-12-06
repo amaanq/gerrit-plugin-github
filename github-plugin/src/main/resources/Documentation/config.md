@@ -221,3 +221,83 @@ considered valid until their natural expiration time.
 Plugin will not start if no `github-key.<key-id>` section, marked as current,
 exists in configuration. One needs to either configure it manually or call init
 for a default configuration to be created.
+
+GitHub Actions
+--------------
+
+A project can run GitHub Actions on its changes, in a GitHub repository that
+patch sets are pushed to as branches named `review/<change>/<patch set>`. The
+workflows of that repository run on pushes to those branches, and the
+conclusion of one of their check runs is voted on a label of the patch set,
+Verified by default, as the GitHub App. Only the current patch set of an open
+change is voted on, and the results of earlier patch sets are posted without a
+vote. The branch is deleted once the result is posted, when a newer patch set
+is uploaded, and when the change is merged or abandoned. Re-running the check
+run on GitHub votes again.
+
+Private and work in progress changes are not pushed, as the repository can be
+public. Their current patch set is pushed when they become public or ready for
+review.
+
+The App needs Contents and Workflows (Read and write) and Checks (Read-only) on
+that repository, and the *Check run* event. Workflows is needed to push patch
+sets that change workflows. Its account needs the permission to vote on the
+label.
+
+The settings are in the `plugin "github-plugin"` section of the project.config
+of the project, or of a parent project.
+
+```
+  [plugin "github-plugin"]
+    ciRepository = example/project-ci
+    ciCheck = Required Checks
+    ciTrustedGroup = group CI Trusted
+    ciTriggerLabel = Code-Review
+    ciTriggerVote = 1
+    ciManualPath = .github
+```
+
+plugin.github-plugin.ciRepository
+: The GitHub repository that patch sets are pushed to, as `owner/name`. It can
+be the repository that the project is replicated to, as long as the
+replication remote leaves its `mirror` option off, which would delete the
+branches of patch sets. Workflows that run on pushes to its branches get the
+token and secrets of the repository, unlike those of pull requests from forks,
+so keep the workflows that run on patch sets to read access and no secrets.
+Required.
+
+plugin.github-plugin.ciCheck
+: The name of the check run whose conclusion is voted on. A workflow job that
+needs every other job works well for this. Required.
+
+plugin.github-plugin.ciLabel
+: The label that the conclusion is voted on: +1 when the run succeeds, -1 when
+it fails or times out, and no vote when it is cancelled or skipped.\
+Default: Verified
+
+plugin.github-plugin.ciTrustedGroup
+: The group whose members' patch sets are pushed as soon as they upload them,
+unless the change of someone else changes a manual path. The patch sets that
+anyone else uploads are pushed when a member of the group votes the trigger
+vote on them, as the workflows run with the runners, caches and secrets of the
+repository. Without it, nothing is pushed.
+
+plugin.github-plugin.ciTriggerLabel
+: The label that a member of the trusted group votes on to push a patch set
+that someone else uploaded.\
+Default: Code-Review
+
+plugin.github-plugin.ciTriggerVote
+: The lowest vote on the trigger label that pushes a patch set. Raising a vote
+that already reached it does not push the patch set again.\
+Default: 1
+
+plugin.github-plugin.ciManualPath
+: A directory or file that a patch set could rewrite its workflows through. A
+patch set that changes it is not pushed at all if someone outside the trusted
+group uploaded it or owns its change, as its workflows could do anything that
+the token of the repository allows. Other patch sets that change it are pushed,
+and their result is posted without a vote, for someone to vote by hand. The
+patch set is compared with the branch that it targets, so the changes that it
+is based on and the old paths of renamed files count. Can be repeated.\
+Default: .github

@@ -197,6 +197,39 @@ public final class BotMessages {
   /** Replaces the text of a comment that was deleted on GitHub. */
   public static final String GITHUB_DELETED = "*(deleted on GitHub)*";
 
+  // Posted on changes on Gerrit by the GitHub App, with the result of GitHub Actions.
+
+  /** Notes that the check run of a patch set passed: 1. the check, 2. the URL of the run. */
+  public static final String CI_PASSED = "%1$s passed on GitHub Actions: %2$s";
+
+  /**
+   * Notes that the check run of a patch set did not pass: 1. the check, 2. its conclusion, 3. the
+   * URL of the run.
+   */
+  public static final String CI_FAILED = "%1$s failed on GitHub Actions (%2$s): %3$s";
+
+  /**
+   * Notes that the check run of a patch set ended without passing or failing, such as when it was
+   * cancelled: 1. the check, 2. its conclusion, 3. the URL of the run.
+   */
+  public static final String CI_STOPPED = "%1$s ended as %2$s on GitHub Actions: %3$s";
+
+  /**
+   * Follows the result of a patch set that changes a path that its workflows could be rewritten
+   * through, which is not voted on: 1. the label, 2. the path.
+   */
+  public static final String CI_MANUAL =
+      "This patch set changes `%2$s`, so %1$s has to be voted by hand.";
+
+  /**
+   * Notes that a patch set was not pushed for GitHub Actions to run on, as someone outside the
+   * trusted group uploaded it or owns its change and it changes a path that its workflows could be
+   * rewritten through: 1. the path.
+   */
+  public static final String CI_NOT_PUSHED =
+      "GitHub Actions do not run on this patch set, as it changes `%1$s`. They run once a trusted"
+          + " member uploads it as a change of their own.";
+
   // Shown to the user when Gerrit rejects a push.
 
   /**
