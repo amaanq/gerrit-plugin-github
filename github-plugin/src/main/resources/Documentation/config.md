@@ -221,3 +221,9 @@ considered valid until their natural expiration time.
 Plugin will not start if no `github-key.<key-id>` section, marked as current,
 exists in configuration. One needs to either configure it manually or call init
 for a default configuration to be created.
+
+GitHub Actions
+--------------
+
+Projects can run GitHub Actions on changes and vote the results back to Gerrit;
+see [GitHub Actions](ci.html).
