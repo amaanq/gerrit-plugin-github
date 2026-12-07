@@ -15,6 +15,7 @@
 package com.googlesource.gerrit.plugins.github.ci;
 
 import com.google.common.base.Strings;
+import com.google.gerrit.entities.GroupReference;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.extensions.annotations.PluginName;
 import com.google.gerrit.server.config.PluginConfig;
@@ -23,6 +24,8 @@ import com.google.gerrit.server.project.NoSuchProjectException;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The settings of a project for running GitHub Actions on its changes, from the plugin's section of
@@ -32,13 +35,18 @@ import java.util.Optional;
  *     as owner/name.
  * @param check the name of the check run whose conclusion is voted on the label.
  * @param label the label that the conclusion of the check run is voted on.
+ * @param trustedGroup the group whose members have their patch sets pushed automatically on
+ *     upload. If unset, nothing is pushed.
  */
-public record CiConfig(String repository, String check, String label) {
+public record CiConfig(
+    String repository, String check, String label, Optional<GroupReference> trustedGroup) {
   private static final String DEFAULT_LABEL = "Verified";
 
   /** Loads CI settings for a project. */
   @Singleton
   public static class Loader {
+    private static final Logger LOG = LoggerFactory.getLogger(Loader.class);
+
     private final PluginConfigFactory configFactory;
     private final String pluginName;
 
@@ -61,8 +69,20 @@ public record CiConfig(String repository, String check, String label) {
       if (Strings.isNullOrEmpty(repository) || Strings.isNullOrEmpty(check)) {
         return Optional.empty();
       }
+      Optional<GroupReference> trustedGroup = config.getGroupReference("ciTrustedGroup");
+      if (trustedGroup.isEmpty() && !Strings.isNullOrEmpty(config.getString("ciTrustedGroup"))) {
+        // FIXME: How to handle this better?  Perhaps invalid configs should cause the bot to
+        //        comment that the config is invalid whenever a patch set would otherwise be
+        //        verified by the bot.
+        LOG.warn(
+            "ciTrustedGroup of {} doesn't seem to be a valid group.  This project won't be able to"
+                + " push patch sets to GitHub for verification.  Please check that the group exists"
+                + " and is spelled correctly.",
+            project);
+      }
       return Optional.of(
-          new CiConfig(repository, check, config.getString("ciLabel", DEFAULT_LABEL)));
+          new CiConfig(
+              repository, check, config.getString("ciLabel", DEFAULT_LABEL), trustedGroup));
     }
   }
 }

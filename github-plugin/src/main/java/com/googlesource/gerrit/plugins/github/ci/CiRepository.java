@@ -17,29 +17,50 @@ package com.googlesource.gerrit.plugins.github.ci;
 import com.google.gerrit.common.Nullable;
 import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.PatchSet;
+import com.google.gerrit.entities.Project;
+import com.google.gerrit.server.git.GitRepositoryManager;
+import com.google.gson.JsonElement;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.GitHubConfig;
+import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi.GitHubApiException;
 import java.io.IOException;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.transport.PushResult;
+import org.eclipse.jgit.transport.RefSpec;
+import org.eclipse.jgit.transport.RemoteRefUpdate;
 
 /**
  * The CI repository: the GitHub repository on which CI actions are run by pushing changes.
  * Each patch set is pushed as a branch named review/change/patch-set, which is
- * deleted once the patch set is voted on.
+ * deleted once the patch set is voted on, replaced, or closed.
  */
 @Singleton
 public class CiRepository {
   private static final Pattern PATCH_SET_BRANCH = Pattern.compile("review/(\\d+)/(\\d+)");
 
+  private final GitRepositoryManager repoManager;
+  private final GitHubApp gitHubApp;
   private final GitHubAppApi gitHubAppApi;
+  private final GitHubConfig config;
 
   @Inject
-  CiRepository(GitHubAppApi gitHubAppApi) {
+  CiRepository(
+      GitRepositoryManager repoManager,
+      GitHubApp gitHubApp,
+      GitHubAppApi gitHubAppApi,
+      GitHubConfig config) {
+    this.repoManager = repoManager;
+    this.gitHubApp = gitHubApp;
     this.gitHubAppApi = gitHubAppApi;
+    this.config = config;
   }
 
   /** Returns the branch name for a patch set. */
@@ -61,9 +82,66 @@ public class CiRepository {
             Change.id(Integer.parseInt(matcher.group(1))), Integer.parseInt(matcher.group(2))));
   }
 
+  /** Pushes a patch set to its CI branch to trigger workflows. */
+  public void pushPatchSet(Project.NameKey project, CiConfig ci, PatchSet.Id patchSet)
+      throws IOException {
+    String source = patchSet.toRefName();
+    String target = "refs/heads/" + branchOf(patchSet);
+    try (Repository repo = repoManager.openRepository(project);
+        Git git = new Git(repo)) {
+      Iterable<PushResult> results =
+          git.push()
+              .setRemote(config.gitHubUrl + "/" + ci.repository() + ".git")
+              .setRefSpecs(new RefSpec(source + ":" + target).setForceUpdate(true))
+              .setCredentialsProvider(gitHubApp.getCredentialsProvider(ci.repository()))
+              .call();
+      for (PushResult result : results) {
+        for (RemoteRefUpdate update : result.getRemoteUpdates()) {
+          if (update.getStatus() != RemoteRefUpdate.Status.OK
+              && update.getStatus() != RemoteRefUpdate.Status.UP_TO_DATE) {
+            throw new IOException(
+                "Cannot push "
+                    + source
+                    + " of "
+                    + project
+                    + " to "
+                    + target
+                    + " of "
+                    + ci.repository()
+                    + ": "
+                    + update.getStatus()
+                    + (update.getMessage() == null ? "" : " " + update.getMessage()));
+          }
+        }
+      }
+    } catch (GitAPIException e) {
+      throw new IOException(
+          "Cannot push " + source + " of " + project + " to " + ci.repository(), e);
+    }
+  }
+
   /** Deletes the branch for a patch set, if it still exists. */
   public void deletePatchSetBranch(CiConfig ci, PatchSet.Id patchSet) throws IOException {
     deleteBranch(ci, branchOf(patchSet));
+  }
+
+  /** Deletes branches for patch sets of a change older than {@code beforePatchSet}. */
+  public void deleteChangeBranches(CiConfig ci, Change.Id change, int beforePatchSet)
+      throws IOException {
+    JsonElement refs =
+        gitHubAppApi.request(
+            ci.repository(),
+            "GET",
+            "/repos/" + ci.repository() + "/git/matching-refs/heads/review/" + change.get() + "/",
+            null);
+    for (JsonElement ref : refs.getAsJsonArray()) {
+      String branch =
+          ref.getAsJsonObject().get("ref").getAsString().substring("refs/heads/".length());
+      Optional<PatchSet.Id> patchSet = patchSetOf(branch);
+      if (patchSet.isPresent() && patchSet.get().get() < beforePatchSet) {
+        deleteBranch(ci, branch);
+      }
+    }
   }
 
   private void deleteBranch(CiConfig ci, String branch) throws IOException {
