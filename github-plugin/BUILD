@@ -33,6 +33,7 @@ gerrit_plugin(
     deps = [
         ":replication-api",
         "//%sgithub-oauth:github-oauth-lib" % PLUGIN_PREFIX,
+        "@sunbird-gerrit-plugins//opengraph:api",
         "@github_plugin_deps//:org_apache_velocity_velocity_engine_core",
         "@github_plugin_deps//:org_kohsuke_github_api",
     ],

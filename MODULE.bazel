@@ -6,6 +6,15 @@ module(name = "gerrit-github")
 # does not raise Gerrit's direct dependencies.
 bazel_dep(name = "rules_jvm_external", version = "7.2")
 
+# The API of the opengraph plugin, which pull request links are added to previews through when it
+# is loaded. Gerrit hands its classes over at runtime, so the plugin does not bundle them.
+bazel_dep(name = "sunbird-gerrit-plugins")
+git_override(
+    module_name = "sunbird-gerrit-plugins",
+    commit = "e2c821cd97d9cb7d731de3b8587c88d0a1f9bce5",
+    remote = "https://github.com/sunbird-tools/gerrit-plugins",
+)
+
 # Dependencies only needed for the standalone build. When built in the Gerrit
 # source tree, Gerrit provides its own versions of these.
 bazel_dep(name = "aspect_rules_js", version = "3.5.1", dev_dependency = True)

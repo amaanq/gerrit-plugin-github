@@ -43,6 +43,7 @@ import com.googlesource.gerrit.plugins.github.group.GitHubGroupBackend;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupMembership;
 import com.googlesource.gerrit.plugins.github.group.GitHubGroupsCache;
 import com.googlesource.gerrit.plugins.github.group.GitHubOrganisationGroup;
+import com.googlesource.gerrit.plugins.github.opengraph.OpenGraphModule;
 import com.googlesource.gerrit.plugins.github.replication.GerritGsonProvider;
 import com.googlesource.gerrit.plugins.github.replication.ListProjectReplicationStatus;
 import com.googlesource.gerrit.plugins.github.replication.ReplicationStatusFlatFile;
@@ -92,5 +93,9 @@ public class GuiceModule extends AbstractModule {
 
     bind(ReplicationStatusStore.class).to(ReplicationStatusFlatFile.class).in(Scopes.SINGLETON);
     bind(Gson.class).toProvider(GerritGsonProvider.class);
+
+    if (OpenGraphModule.isAvailable()) {
+      install(new OpenGraphModule());
+    }
   }
 }
