@@ -24,7 +24,16 @@ public class CiConfigTest {
   private static final CiConfig CI = withProtectedPath(".github");
 
   private static CiConfig withProtectedPath(String path) {
-    return new CiConfig("o/r", "c", "Verified", Optional.empty(), "Code-Review", 1, List.of(path));
+    return new CiConfig(
+        "o/r",
+        "c",
+        "Verified",
+        Optional.empty(),
+        "Code-Review",
+        1,
+        List.of(path),
+        Optional.empty(),
+        1);
   }
 
   @Test
@@ -38,5 +47,27 @@ public class CiConfigTest {
     assertThat(withProtectedPath("/.github/").protectedPathOf(List.of(".github/ci.yml")))
         .hasValue(".github/ci.yml");
     assertThat(withProtectedPath("/").protectedPathOf(List.of("a.txt"))).isEmpty();
+  }
+
+  @Test
+  public void protectedApprovalIsTheProtectedVote() {
+    CiConfig ci =
+        new CiConfig(
+            "o/r",
+            "c",
+            "Verified",
+            Optional.empty(),
+            "Code-Review",
+            1,
+            List.of(".github"),
+            Optional.of("CI-Review"),
+            2);
+
+    assertThat(ci.protectedApproval()).isEqualTo("CI-Review+2");
+  }
+
+  @Test
+  public void protectedApprovalFallsBackToVotingTheLabelByHand() {
+    assertThat(CI.protectedApproval()).isEqualTo("Verified+1");
   }
 }
