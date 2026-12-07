@@ -25,9 +25,11 @@ member of the trusted group:
 
 Patch sets touching a protected path (`.github` by default) could modify
 workflows to bypass checks or abuse the CI repository's token.  Unless both the
-uploader and the change owner are trusted, such patch sets are not pushed; the
-GitHub App instead comments asking maintainers to review and vote `Verified+1`
-manually.
+uploader and the change owner are trusted, such patch sets are only pushed once
+a maintainer reviews them and votes on the configured protected label (see
+[Protected label](#protected-label)).  If no protected label is configured, the
+GitHub App instead asks maintainers to review and vote `Verified+1` manually,
+skipping GitHub Actions altogether.
 
 Only open changes targeting `refs/heads/` are pushed (so `refs/meta/config`
 changes stay on Gerrit).  Private and work-in-progress changes are also skipped
@@ -61,6 +63,8 @@ Configure CI in the `plugin "github-plugin"` section of `project.config`
     ciTriggerLabel = Code-Review
     ciTriggerVote = 1
     ciProtectedPaths = .github
+    ciProtectedLabel = CI-Review
+    ciProtectedVote = 1
 ```
 
 plugin.github-plugin.ciRepository
@@ -96,8 +100,64 @@ existing approval above this threshold does not re-trigger CI.\
 Default: 1
 
 plugin.github-plugin.ciProtectedPaths
-: File or directory path that requires both the uploader and change owner to be
-trusted before pushing to CI.  Changes are diffed against the merge base with
-the target branch (so parent commits in a chain and old paths of renames are
-included).  May be specified multiple times.\
+: File or directory path that requires either trusted uploader and owner, or a
+protected label vote, before pushing to CI.  Changes are diffed against the
+merge base with the target branch (so parent commits in a chain and old paths
+of renames are included).  May be specified multiple times.\
 Default: .github
+
+plugin.github-plugin.ciProtectedLabel
+: Optional label that maintainers vote on after reviewing protected path
+changes to allow CI to run.  Anyone permitted to vote on this label can trigger
+workflows with access to the CI repository's token and secrets, so configure it
+as shown in [Protected label](#protected-label).  If unset, maintainers vote
+manually instead.
+
+plugin.github-plugin.ciProtectedVote
+: Minimum vote on `ciProtectedLabel` that triggers a push.\
+Default: 1
+
+Protected label
+---------------
+
+Maintainers vote on the protected label after reviewing changes to protected
+paths so GitHub Actions can still run on them.  The plugin pushes a patch set
+when a vote crosses `ciProtectedVote`, or on upload if the vote was copied from
+the previous patch set.  The plugin does not check who voted; access control is
+handled by Gerrit's label permissions.
+
+Configure the protected label so that:
+
+* Only maintainers (such as `Project Owners`) can vote on it.
+* Votes only copy across trivial rebases, so further workflow edits require a
+  new review.
+* It is a submit requirement for changes touching a protected path unless both
+  the owner and uploader are trusted.  Otherwise, a change could still be
+  submitted with a manual `Verified` vote without a workflow review.
+
+For the default protected path (`.github`) and a trusted group named
+`CI Trusted`, add the following to `project.config`:
+
+```
+  [label "CI-Review"]
+    function = NoBlock
+    value = 0 Not reviewed
+    value = +1 Workflow changes reviewed
+    defaultValue = 0
+    copyCondition = changekind:TRIVIAL_REBASE
+  [submit-requirement "CI-Review"]
+    description = Changes to workflows have to be reviewed by a project owner.
+    applicableIf = file:\"^\\\\.github/.*\" AND NOT (ownerin:\"CI Trusted\" AND uploaderin:\"CI Trusted\")
+    submittableIf = label:CI-Review=MAX
+    canOverrideInChildProjects = false
+  [access "refs/heads/*"]
+    label-CI-Review = +0..+1 group Project Owners
+  [plugin "github-plugin"]
+    ciProtectedLabel = CI-Review
+```
+
+`function = NoBlock` is required because the submit requirement enforces the
+label instead.  Add one `file:` term per protected path in `applicableIf`,
+double-escaping backslashes (once for the git config syntax, once for the query
+regex).  If editing `project.config` outside the web UI, make sure `groups`
+lists both `CI Trusted` and `Project Owners` (`global:Project-Owners`).

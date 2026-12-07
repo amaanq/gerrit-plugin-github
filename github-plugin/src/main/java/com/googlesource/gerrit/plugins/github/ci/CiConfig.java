@@ -43,7 +43,12 @@ import org.slf4j.LoggerFactory;
  * @param triggerLabel the label a trusted member votes on to push an untrusted patch set.
  * @param triggerVote the minimum vote on {@code triggerLabel} required to push a patch set.
  * @param protectedPaths files and directories (such as workflow definitions) that cannot be pushed
- *     to CI unless both the uploader and change owner are trusted.
+ *     to CI unless both the uploader and change owner are trusted, or the patch set holds the
+ *     protected vote.
+ * @param protectedLabel optional label maintainers vote on after reviewing protected path changes
+ *     to allow CI to run. If unset, maintainers vote manually.
+ * @param protectedVote minimum vote on {@code protectedLabel} required to push a protected patch
+ *     set.
  */
 public record CiConfig(
     String repository,
@@ -52,7 +57,9 @@ public record CiConfig(
     Optional<GroupReference> trustedGroup,
     String triggerLabel,
     int triggerVote,
-    List<String> protectedPaths) {
+    List<String> protectedPaths,
+    Optional<String> protectedLabel,
+    int protectedVote) {
   private static final String DEFAULT_LABEL = "Verified";
   private static final String DEFAULT_TRIGGER_LABEL = "Code-Review";
   private static final List<String> DEFAULT_PROTECTED_PATHS = List.of(".github");
@@ -70,9 +77,12 @@ public record CiConfig(
         .findFirst();
   }
 
-  /** Returns the vote string maintainers should apply for a protected patch set. */
-  public String protectedVote() {
-    return label + "+1";
+  /**
+   * Returns the vote string maintainers should apply for a protected patch set (either the
+   * protected vote or a manual CI label vote).
+   */
+  public String protectedApproval() {
+    return protectedLabel.map(l -> l + "+" + protectedVote).orElse(label + "+1");
   }
 
   /** Loads CI settings for a project. */
@@ -121,7 +131,9 @@ public record CiConfig(
               trustedGroup,
               config.getString("ciTriggerLabel", DEFAULT_TRIGGER_LABEL),
               config.getInt("ciTriggerVote", 1),
-              protectedPaths(config)));
+              protectedPaths(config),
+              Optional.ofNullable(Strings.emptyToNull(config.getString("ciProtectedLabel"))),
+              config.getInt("ciProtectedVote", 1)));
     }
 
     private static List<String> protectedPaths(PluginConfig config) {
