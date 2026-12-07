@@ -36,11 +36,19 @@ import org.slf4j.LoggerFactory;
  * @param check the name of the check run whose conclusion is voted on the label.
  * @param label the label that the conclusion of the check run is voted on.
  * @param trustedGroup the group whose members have their patch sets pushed automatically on
- *     upload. If unset, nothing is pushed.
+ *     upload, and whose trigger votes push untrusted patch sets. If unset, nothing is pushed.
+ * @param triggerLabel the label a trusted member votes on to push an untrusted patch set.
+ * @param triggerVote the minimum vote on {@code triggerLabel} required to push a patch set.
  */
 public record CiConfig(
-    String repository, String check, String label, Optional<GroupReference> trustedGroup) {
+    String repository,
+    String check,
+    String label,
+    Optional<GroupReference> trustedGroup,
+    String triggerLabel,
+    int triggerVote) {
   private static final String DEFAULT_LABEL = "Verified";
+  private static final String DEFAULT_TRIGGER_LABEL = "Code-Review";
 
   /** Loads CI settings for a project. */
   @Singleton
@@ -82,7 +90,12 @@ public record CiConfig(
       }
       return Optional.of(
           new CiConfig(
-              repository, check, config.getString("ciLabel", DEFAULT_LABEL), trustedGroup));
+              repository,
+              check,
+              config.getString("ciLabel", DEFAULT_LABEL),
+              trustedGroup,
+              config.getString("ciTriggerLabel", DEFAULT_TRIGGER_LABEL),
+              config.getInt("ciTriggerVote", 1)));
     }
   }
 }
