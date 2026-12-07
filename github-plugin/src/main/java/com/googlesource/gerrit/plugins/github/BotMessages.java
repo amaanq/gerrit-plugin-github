@@ -197,6 +197,20 @@ public final class BotMessages {
   /** Replaces the text of a comment that was deleted on GitHub. */
   public static final String GITHUB_DELETED = "*(deleted on GitHub)*";
 
+  // Posted on Gerrit changes by the GitHub App with GitHub Actions results.
+
+  /** Check run passed: 1. check name, 2. run URL. */
+  public static final String CI_PASSED = "%1$s passed on GitHub Actions: %2$s";
+
+  /** Check run failed: 1. check name, 2. conclusion, 3. run URL. */
+  public static final String CI_FAILED = "%1$s failed on GitHub Actions (%2$s): %3$s";
+
+  /**
+   * Check run stopped without passing or failing (e.g. cancelled): 1. check name, 2. conclusion, 3.
+   * run URL.
+   */
+  public static final String CI_STOPPED = "%1$s ended as %2$s on GitHub Actions: %3$s";
+
   // Shown to the user when Gerrit rejects a push.
 
   /**
