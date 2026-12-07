@@ -21,6 +21,9 @@ import com.google.gerrit.entities.Change;
 import com.google.gerrit.entities.PatchSet;
 import com.google.gerrit.entities.Project;
 import com.google.gerrit.entities.RefNames;
+import com.google.gerrit.extensions.api.GerritApi;
+import com.google.gerrit.extensions.api.changes.NotifyHandling;
+import com.google.gerrit.extensions.api.changes.ReviewInput;
 import com.google.gerrit.extensions.client.ChangeStatus;
 import com.google.gerrit.extensions.common.AccountInfo;
 import com.google.gerrit.extensions.common.ApprovalInfo;
@@ -33,10 +36,16 @@ import com.google.gerrit.extensions.events.PrivateStateChangedListener;
 import com.google.gerrit.extensions.events.RevisionCreatedListener;
 import com.google.gerrit.extensions.events.RevisionEvent;
 import com.google.gerrit.extensions.events.WorkInProgressStateChangedListener;
+import com.google.gerrit.extensions.restapi.RestApiException;
 import com.google.gerrit.server.IdentifiedUser;
 import com.google.gerrit.server.git.WorkQueue;
+import com.google.gerrit.server.util.ManualRequestContext;
+import com.google.gerrit.server.util.OneOffRequestContext;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import com.googlesource.gerrit.plugins.github.BotMessages;
+import com.googlesource.gerrit.plugins.github.app.GitHubAppAccount;
+import java.io.IOException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Future;
@@ -49,6 +58,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Patch sets uploaded by members of the configured trusted group are pushed automatically.
  * Other patch sets are pushed once a trusted member gives the configured trigger vote.
+ *
+ * <p>Patch sets touching a protected path are held back unless both the uploader and change owner
+ * are trusted, and maintainers are asked to verify them manually.
  *
  * <p>Only open, public, ready-for-review changes targeting {@code refs/heads/*} are pushed; private,
  * work-in-progress, and {@code refs/meta/config} changes are skipped.
@@ -71,18 +83,27 @@ public class CiTrigger
   private final CiConfig.Loader ciConfigs;
   private final CiRepository ciRepository;
   private final IdentifiedUser.GenericFactory userFactory;
+  private final GitHubAppAccount appAccount;
   private final WorkQueue workQueue;
+  private final OneOffRequestContext requestContext;
+  private final GerritApi gerritApi;
 
   @Inject
   CiTrigger(
       CiConfig.Loader ciConfigs,
       CiRepository ciRepository,
       IdentifiedUser.GenericFactory userFactory,
-      WorkQueue workQueue) {
+      GitHubAppAccount appAccount,
+      WorkQueue workQueue,
+      OneOffRequestContext requestContext,
+      GerritApi gerritApi) {
     this.ciConfigs = ciConfigs;
     this.ciRepository = ciRepository;
     this.userFactory = userFactory;
+    this.appAccount = appAccount;
     this.workQueue = workQueue;
+    this.requestContext = requestContext;
+    this.gerritApi = gerritApi;
   }
 
   @Override
@@ -125,7 +146,7 @@ public class CiTrigger
           project,
           ci.get(),
           patchSet,
-          () -> ciRepository.pushPatchSet(project, ci.get(), patchSet));
+          () -> pushUnlessProtected(project, change, ci.get(), patchSet));
     }
   }
 
@@ -178,12 +199,45 @@ public class CiTrigger
         patchSet,
         () -> {
           if (isTrusted(ci.get(), uploader)) {
-            ciRepository.pushPatchSet(project, ci.get(), patchSet);
+            // Rebasing a change in the web UI makes the rebaser the uploader.
+            if (isTrusted(ci.get(), change.owner)) {
+              ciRepository.pushPatchSet(project, ci.get(), patchSet);
+            } else {
+              pushUnlessProtected(project, change, ci.get(), patchSet);
+            }
           }
           if (replaced && patchSet.get() > 1) {
             ciRepository.deleteChangeBranches(ci.get(), patchSet.changeId(), patchSet.get());
           }
         });
+  }
+
+  /**
+   * Pushes an untrusted patch set unless it modifies a protected path, in which case a comment is
+   * posted asking maintainers to verify it manually.
+   */
+  private void pushUnlessProtected(
+      Project.NameKey project, ChangeInfo change, CiConfig ci, PatchSet.Id patchSet)
+      throws IOException, RestApiException {
+    Optional<String> protectedPath =
+        ci.protectedPathOf(
+            ciRepository.changedPaths(project, patchSet, RefNames.fullName(change.branch)));
+    if (protectedPath.isPresent()) {
+      postAsApp(
+          patchSet, String.format(BotMessages.CI_MANUAL, ci.protectedVote(), protectedPath.get()));
+    } else {
+      ciRepository.pushPatchSet(project, ci, patchSet);
+    }
+  }
+
+  private void postAsApp(PatchSet.Id patchSet, String message) throws RestApiException {
+    ReviewInput review = new ReviewInput();
+    review.tag = CiVerdicts.TAG;
+    review.message = message;
+    review.notify = NotifyHandling.NONE;
+    try (ManualRequestContext ctx = requestContext.openAs(appAccount.getId())) {
+      gerritApi.changes().id(patchSet.changeId().get()).revision(patchSet.get()).review(review);
+    }
   }
 
   private void deleteBranchesLater(ChangeEvent event) {

@@ -27,15 +27,24 @@ import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi;
 import com.googlesource.gerrit.plugins.github.app.GitHubAppApi.GitHubApiException;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.errors.GitAPIException;
+import org.eclipse.jgit.lib.Ref;
 import org.eclipse.jgit.lib.Repository;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.revwalk.filter.RevFilter;
 import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.RefSpec;
 import org.eclipse.jgit.transport.RemoteRefUpdate;
+import org.eclipse.jgit.treewalk.EmptyTreeIterator;
+import org.eclipse.jgit.treewalk.TreeWalk;
+import org.eclipse.jgit.treewalk.filter.TreeFilter;
 
 /**
  * The CI repository: the GitHub repository on which CI actions are run by pushing changes.
@@ -140,6 +149,47 @@ public class CiRepository {
       Optional<PatchSet.Id> patchSet = patchSetOf(branch);
       if (patchSet.isPresent() && patchSet.get().get() < beforePatchSet) {
         deleteBranch(ci, branch);
+      }
+    }
+  }
+
+  /**
+   * Returns all paths modified between the merge base with {@code targetBranch} and the patch set
+   * (including both sides of renames), so ancestor commits in a chain are also covered.
+   */
+  public Set<String> changedPaths(
+      Project.NameKey project, PatchSet.Id patchSet, String targetBranch) throws IOException {
+    try (Repository repo = repoManager.openRepository(project);
+        RevWalk walk = new RevWalk(repo)) {
+      Ref ref = repo.exactRef(patchSet.toRefName());
+      if (ref == null) {
+        throw new IOException("No " + patchSet.toRefName() + " in " + project);
+      }
+      RevCommit head = walk.parseCommit(ref.getObjectId());
+      Ref target = repo.exactRef(targetBranch);
+      RevCommit base = null;
+      if (target != null) {
+        walk.setRevFilter(RevFilter.MERGE_BASE);
+        walk.markStart(head);
+        walk.markStart(walk.parseCommit(target.getObjectId()));
+        base = walk.next();
+        walk.reset();
+        walk.setRevFilter(RevFilter.ALL);
+      }
+      try (TreeWalk treeWalk = new TreeWalk(repo)) {
+        treeWalk.setRecursive(true);
+        treeWalk.setFilter(TreeFilter.ANY_DIFF);
+        if (base == null) {
+          treeWalk.addTree(new EmptyTreeIterator());
+        } else {
+          treeWalk.addTree(walk.parseCommit(base).getTree());
+        }
+        treeWalk.addTree(head.getTree());
+        Set<String> paths = new HashSet<>();
+        while (treeWalk.next()) {
+          paths.add(treeWalk.getPathString());
+        }
+        return paths;
       }
     }
   }
