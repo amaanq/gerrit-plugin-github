@@ -23,6 +23,12 @@ member of the trusted group:
 * Patch sets uploaded by anyone else are pushed when a member of
   `ciTrustedGroup` votes the trigger vote (`Code-Review+1` by default).
 
+Patch sets touching a protected path (`.github` by default) could modify
+workflows to bypass checks or abuse the CI repository's token.  Unless both the
+uploader and the change owner are trusted, such patch sets are not pushed; the
+GitHub App instead comments asking maintainers to review and vote `Verified+1`
+manually.
+
 Only open changes targeting `refs/heads/` are pushed (so `refs/meta/config`
 changes stay on Gerrit).  Private and work-in-progress changes are also skipped
 since the CI repository may be public; their current patch set is pushed once
@@ -54,6 +60,7 @@ Configure CI in the `plugin "github-plugin"` section of `project.config`
     ciTrustedGroup = group CI Trusted
     ciTriggerLabel = Code-Review
     ciTriggerVote = 1
+    ciProtectedPaths = .github
 ```
 
 plugin.github-plugin.ciRepository
@@ -87,3 +94,10 @@ plugin.github-plugin.ciTriggerVote
 : Minimum vote on `ciTriggerLabel` that triggers a push.  Keeping or raising an
 existing approval above this threshold does not re-trigger CI.\
 Default: 1
+
+plugin.github-plugin.ciProtectedPaths
+: File or directory path that requires both the uploader and change owner to be
+trusted before pushing to CI.  Changes are diffed against the merge base with
+the target branch (so parent commits in a chain and old paths of renames are
+included).  May be specified multiple times.\
+Default: .github

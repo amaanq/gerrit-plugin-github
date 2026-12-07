@@ -211,6 +211,14 @@ public final class BotMessages {
    */
   public static final String CI_STOPPED = "%1$s ended as %2$s on GitHub Actions: %3$s";
 
+  /**
+   * Posted when a patch set is held back from CI because it modifies a protected path: 1. label
+   * vote needed from maintainers, 2. matched file path.
+   */
+  public static final String CI_MANUAL =
+      "Protected file `%2$s` edited.  Maintainers: please vote %1$s after reviewing the change"
+          + " manually.";
+
   // Shown to the user when Gerrit rejects a push.
 
   /**

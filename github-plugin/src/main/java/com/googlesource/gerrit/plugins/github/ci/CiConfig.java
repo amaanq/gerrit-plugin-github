@@ -14,6 +14,7 @@
 
 package com.googlesource.gerrit.plugins.github.ci;
 
+import com.google.common.base.CharMatcher;
 import com.google.common.base.Strings;
 import com.google.gerrit.entities.GroupReference;
 import com.google.gerrit.entities.Project;
@@ -23,6 +24,8 @@ import com.google.gerrit.server.config.PluginConfigFactory;
 import com.google.gerrit.server.project.NoSuchProjectException;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +42,8 @@ import org.slf4j.LoggerFactory;
  *     upload, and whose trigger votes push untrusted patch sets. If unset, nothing is pushed.
  * @param triggerLabel the label a trusted member votes on to push an untrusted patch set.
  * @param triggerVote the minimum vote on {@code triggerLabel} required to push a patch set.
+ * @param protectedPaths files and directories (such as workflow definitions) that cannot be pushed
+ *     to CI unless both the uploader and change owner are trusted.
  */
 public record CiConfig(
     String repository,
@@ -46,9 +51,29 @@ public record CiConfig(
     String label,
     Optional<GroupReference> trustedGroup,
     String triggerLabel,
-    int triggerVote) {
+    int triggerVote,
+    List<String> protectedPaths) {
   private static final String DEFAULT_LABEL = "Verified";
   private static final String DEFAULT_TRIGGER_LABEL = "Code-Review";
+  private static final List<String> DEFAULT_PROTECTED_PATHS = List.of(".github");
+
+  /** Returns the first path matching any configured protected path or directory. */
+  public Optional<String> protectedPathOf(Collection<String> paths) {
+    List<String> prefixes =
+        protectedPaths.stream()
+            .map(CharMatcher.is('/')::trimFrom)
+            .filter(p -> !p.isEmpty())
+            .toList();
+    return paths.stream()
+        .sorted()
+        .filter(path -> prefixes.stream().anyMatch(p -> path.equals(p) || path.startsWith(p + "/")))
+        .findFirst();
+  }
+
+  /** Returns the vote string maintainers should apply for a protected patch set. */
+  public String protectedVote() {
+    return label + "+1";
+  }
 
   /** Loads CI settings for a project. */
   @Singleton
@@ -95,7 +120,13 @@ public record CiConfig(
               config.getString("ciLabel", DEFAULT_LABEL),
               trustedGroup,
               config.getString("ciTriggerLabel", DEFAULT_TRIGGER_LABEL),
-              config.getInt("ciTriggerVote", 1)));
+              config.getInt("ciTriggerVote", 1),
+              protectedPaths(config)));
+    }
+
+    private static List<String> protectedPaths(PluginConfig config) {
+      String[] paths = config.getStringList("ciProtectedPaths");
+      return paths.length == 0 ? DEFAULT_PROTECTED_PATHS : List.of(paths);
     }
   }
 }
