@@ -14,6 +14,7 @@
 
 package com.googlesource.gerrit.plugins.github.ci;
 
+import com.google.common.annotations.VisibleForTesting;
 import com.google.gerrit.common.Nullable;
 import com.google.gerrit.entities.Account;
 import com.google.gerrit.entities.Change;
@@ -22,10 +23,12 @@ import com.google.gerrit.entities.Project;
 import com.google.gerrit.entities.RefNames;
 import com.google.gerrit.extensions.client.ChangeStatus;
 import com.google.gerrit.extensions.common.AccountInfo;
+import com.google.gerrit.extensions.common.ApprovalInfo;
 import com.google.gerrit.extensions.common.ChangeInfo;
 import com.google.gerrit.extensions.events.ChangeAbandonedListener;
 import com.google.gerrit.extensions.events.ChangeEvent;
 import com.google.gerrit.extensions.events.ChangeMergedListener;
+import com.google.gerrit.extensions.events.CommentAddedListener;
 import com.google.gerrit.extensions.events.PrivateStateChangedListener;
 import com.google.gerrit.extensions.events.RevisionCreatedListener;
 import com.google.gerrit.extensions.events.RevisionEvent;
@@ -34,6 +37,7 @@ import com.google.gerrit.server.IdentifiedUser;
 import com.google.gerrit.server.git.WorkQueue;
 import com.google.inject.Inject;
 import com.google.inject.Singleton;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Future;
 import org.slf4j.Logger;
@@ -44,6 +48,7 @@ import org.slf4j.LoggerFactory;
  * branches when superseded or when the change is closed.
  *
  * <p>Patch sets uploaded by members of the configured trusted group are pushed automatically.
+ * Other patch sets are pushed once a trusted member gives the configured trigger vote.
  *
  * <p>Only open, public, ready-for-review changes targeting {@code refs/heads/*} are pushed; private,
  * work-in-progress, and {@code refs/meta/config} changes are skipped.
@@ -51,6 +56,7 @@ import org.slf4j.LoggerFactory;
 @Singleton
 public class CiTrigger
     implements RevisionCreatedListener,
+        CommentAddedListener,
         ChangeAbandonedListener,
         ChangeMergedListener,
         WorkInProgressStateChangedListener,
@@ -99,6 +105,31 @@ public class CiTrigger
   }
 
   @Override
+  public void onCommentAdded(CommentAddedListener.Event event) {
+    ChangeInfo change = event.getChange();
+    Project.NameKey project = Project.nameKey(change.project);
+    Optional<CiConfig> ci = ciConfigs.of(project);
+    if (ci.isEmpty() || !canPush(change)) {
+      return;
+    }
+
+    if (raisedTo(
+            ci.get().triggerLabel(),
+            ci.get().triggerVote(),
+            event.getOldApprovals(),
+            event.getApprovals())
+        && isTrusted(ci.get(), event.getWho())
+        && !isTrusted(ci.get(), event.getRevision().uploader)) {
+      PatchSet.Id patchSet = patchSetOf(change, event.getRevision()._number);
+      runLater(
+          project,
+          ci.get(),
+          patchSet,
+          () -> ciRepository.pushPatchSet(project, ci.get(), patchSet));
+    }
+  }
+
+  @Override
   public void onChangeAbandoned(ChangeAbandonedListener.Event event) {
     deleteBranchesLater(event);
   }
@@ -106,6 +137,24 @@ public class CiTrigger
   @Override
   public void onChangeMerged(ChangeMergedListener.Event event) {
     deleteBranchesLater(event);
+  }
+
+  /**
+   * Returns whether a review crossed {@code vote} on {@code label} from below. Gerrit reports
+   * unchanged labels with a null old value, and previously unvoted labels with an old value of 0.
+   */
+  @VisibleForTesting
+  static boolean raisedTo(
+      String label,
+      int vote,
+      @Nullable Map<String, ApprovalInfo> oldApprovals,
+      @Nullable Map<String, ApprovalInfo> approvals) {
+    ApprovalInfo newVote = approvals == null ? null : approvals.get(label);
+    if (newVote == null || newVote.value == null || newVote.value < vote) {
+      return false;
+    }
+    ApprovalInfo oldVote = oldApprovals == null ? null : oldApprovals.get(label);
+    return oldVote != null && oldVote.value != null && oldVote.value < vote;
   }
 
   /**

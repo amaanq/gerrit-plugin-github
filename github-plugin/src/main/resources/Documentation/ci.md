@@ -20,6 +20,8 @@ runners, caches, and secrets, patch sets are only pushed once vouched for by a
 member of the trusted group:
 
 * Patch sets uploaded by members of `ciTrustedGroup` are pushed automatically.
+* Patch sets uploaded by anyone else are pushed when a member of
+  `ciTrustedGroup` votes the trigger vote (`Code-Review+1` by default).
 
 Only open changes targeting `refs/heads/` are pushed (so `refs/meta/config`
 changes stay on Gerrit).  Private and work-in-progress changes are also skipped
@@ -50,6 +52,8 @@ Configure CI in the `plugin "github-plugin"` section of `project.config`
     ciRepository = example/project-ci
     ciCheck = Required Checks
     ciTrustedGroup = group CI Trusted
+    ciTriggerLabel = Code-Review
+    ciTriggerVote = 1
 ```
 
 plugin.github-plugin.ciRepository
@@ -70,5 +74,16 @@ when cancelled or skipped.\
 Default: Verified
 
 plugin.github-plugin.ciTrustedGroup
-: Gerrit group whose members' patch sets are pushed automatically on upload.
-If unset, nothing is pushed.
+: Gerrit group whose members' patch sets are pushed automatically on upload,
+and whose trigger votes push untrusted patch sets.  If unset, nothing is
+pushed.
+
+plugin.github-plugin.ciTriggerLabel
+: Label that a trusted member votes on to trigger CI for an untrusted patch
+set.\
+Default: Code-Review
+
+plugin.github-plugin.ciTriggerVote
+: Minimum vote on `ciTriggerLabel` that triggers a push.  Keeping or raising an
+existing approval above this threshold does not re-trigger CI.\
+Default: 1

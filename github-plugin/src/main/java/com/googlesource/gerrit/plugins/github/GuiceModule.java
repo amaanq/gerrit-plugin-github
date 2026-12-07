@@ -73,6 +73,7 @@ public class GuiceModule extends AbstractModule {
     DynamicSet.bind(binder(), CommentAddedListener.class).to(GerritCommentExporter.class);
     DynamicSet.bind(binder(), CommitValidationListener.class).to(ImportedChangeValidator.class);
     DynamicSet.bind(binder(), RevisionCreatedListener.class).to(CiTrigger.class);
+    DynamicSet.bind(binder(), CommentAddedListener.class).to(CiTrigger.class);
     DynamicSet.bind(binder(), ChangeAbandonedListener.class).to(CiTrigger.class);
     DynamicSet.bind(binder(), ChangeMergedListener.class).to(CiTrigger.class);
     DynamicSet.bind(binder(), WorkInProgressStateChangedListener.class).to(CiTrigger.class);
