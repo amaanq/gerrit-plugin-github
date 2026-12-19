@@ -127,7 +127,8 @@ github.httpConnectionTimeout
     Default value: 30 seconds
 
 github.httpReadTimeout
-:   Maximum time to wait for GitHub API to respond or send data over an existing HTTP connection.
+:   Maximum time to wait for GitHub API or Git HTTP requests to respond or send data over an
+    existing HTTP connection.
     Values should use common common unit unit suffixes to express their setting:
     * ms, milliseconds
     * s, sec, second, seconds

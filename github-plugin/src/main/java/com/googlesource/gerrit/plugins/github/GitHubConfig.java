@@ -25,6 +25,7 @@ import com.google.inject.Singleton;
 import com.googlesource.gerrit.plugins.github.oauth.GitHubOAuthConfig;
 import java.net.MalformedURLException;
 import java.nio.file.Path;
+import java.util.concurrent.TimeUnit;
 import org.eclipse.jgit.lib.Config;
 
 @Singleton
@@ -148,5 +149,17 @@ public class GitHubConfig extends GitHubOAuthConfig {
   public String getBaseProject(boolean isPrivateProject) {
     return MoreObjects.firstNonNull(
         isPrivateProject ? privateBaseProject : publicBaseProject, allProjectsName);
+  }
+
+  /**
+   * Returns the JGit HTTP timeout in seconds, derived from {@link #httpReadTimeout}, or {@code 0}
+   * when read timeouts are disabled.
+   */
+  public int gitTimeoutSeconds() {
+    if (httpReadTimeout <= 0) {
+      return 0;
+    }
+    long seconds = Math.max(1L, TimeUnit.MILLISECONDS.toSeconds(httpReadTimeout));
+    return (int) Math.min(Integer.MAX_VALUE, seconds);
   }
 }

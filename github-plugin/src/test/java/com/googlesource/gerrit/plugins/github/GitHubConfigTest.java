@@ -102,6 +102,21 @@ public class GitHubConfigTest {
     assertThat(nextPage.uri).isEqualTo(CUSTOM_NEXT_PAGE);
   }
 
+  @Test
+  public void gitTimeoutSecondsDefaultsToThirty() throws Exception {
+    assertThat(newGitHubConfig("").gitTimeoutSeconds()).isEqualTo(30);
+  }
+
+  @Test
+  public void gitTimeoutSecondsReadsConfiguredDuration() throws Exception {
+    assertThat(newGitHubConfig("httpReadTimeout = 2m").gitTimeoutSeconds()).isEqualTo(120);
+  }
+
+  @Test
+  public void gitTimeoutSecondsZeroWhenDisabled() throws Exception {
+    assertThat(newGitHubConfig("httpReadTimeout = 0").gitTimeoutSeconds()).isEqualTo(0);
+  }
+
   private GitHubConfig newGitHubConfig(String configText) throws Exception {
     Config gerritConfig = new Config();
     gerritConfig.fromText(

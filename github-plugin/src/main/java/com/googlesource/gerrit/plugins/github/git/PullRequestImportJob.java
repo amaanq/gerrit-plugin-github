@@ -35,6 +35,7 @@ import com.google.inject.Inject;
 import com.google.inject.Provider;
 import com.google.inject.assistedinject.Assisted;
 import com.googlesource.gerrit.plugins.github.BotMessages;
+import com.googlesource.gerrit.plugins.github.GitHubConfig;
 import com.googlesource.gerrit.plugins.github.GitHubURL;
 import com.googlesource.gerrit.plugins.github.app.GitHubApp;
 import com.googlesource.gerrit.plugins.github.git.GitJobStatus.Code;
@@ -91,6 +92,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
    */
   private static final Striped<Lock> IMPORT_LOCKS = Striped.lock(16);
 
+  private final GitHubConfig config;
   private final GitHubApp gitHubApp;
   private final String gitHubUrl;
   private final String organisation;
@@ -114,6 +116,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       PullRequestCreateChange createChange,
       ProjectCache projectCache,
       GitHubAccounts gitHubAccounts,
+      GitHubConfig config,
       GitHubApp gitHubApp,
       @GitHubURL String gitHubUrl,
       ChangeNotes.Factory changeNotesFactory,
@@ -125,6 +128,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       @Assisted int pullRequestId) {
     this.jobIndex = jobIndex;
     this.repoMgr = repoMgr;
+    this.config = config;
     this.gitHubApp = gitHubApp;
     this.gitHubUrl = gitHubUrl;
     this.organisation = organisation;
@@ -484,6 +488,7 @@ public class PullRequestImportJob implements GitJob, ProgressMonitor {
       FetchCommand fetch = git.fetch();
       fetch.setRemote(gitHubUrl + "/" + organisation + "/" + repoName + ".git");
       fetch.setRefSpecs(new RefSpec("+" + prRef + ":refs/remotes/origin/pr/" + pr.getNumber()));
+      fetch.setTimeout(config.gitTimeoutSeconds());
       fetch.setProgressMonitor(this);
       fetch.setCredentialsProvider(gitHubApp.getCredentialsProvider(organisation + "/" + repoName));
       Ref prHead = fetch.call().getAdvertisedRef(prRef);

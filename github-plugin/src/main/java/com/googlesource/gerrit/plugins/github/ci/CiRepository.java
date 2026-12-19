@@ -102,6 +102,7 @@ public class CiRepository {
           git.push()
               .setRemote(config.gitHubUrl + "/" + ci.repository() + ".git")
               .setRefSpecs(new RefSpec(source + ":" + target).setForceUpdate(true))
+              .setTimeout(config.gitTimeoutSeconds())
               .setCredentialsProvider(gitHubApp.getCredentialsProvider(ci.repository()))
               .call();
       for (PushResult result : results) {
